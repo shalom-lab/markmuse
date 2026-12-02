@@ -4,7 +4,7 @@ import { journalLocal, safeFailure, startJournal } from '../sync/journal';
 import { listAllEntries, readTextFile, writeTextFile, deleteFile, createDirectory, deleteDirectory, renameEntry, moveFileEntry } from './opfsFs';
 import type { FileTreeNode } from '../types/type';
 import { FILES_DIR, THEMES_DIR } from '../types/type';
-import { toPhysicalPath, toLogicalPath } from './pathUtils';
+import { toLogicalPath } from './pathUtils';
 
 // 构建文件树结构（只处理 files/ 目录下的文件）
 export async function buildFileTree(): Promise<FileTreeNode[]> {
@@ -83,14 +83,14 @@ export async function buildFileTree(): Promise<FileTreeNode[]> {
 
 // 获取文件内容（接收逻辑路径）
 export async function getFileContent(logicalPath: string): Promise<string | null> {
-  const physicalPath = toPhysicalPath(logicalPath);
+  const physicalPath = FILES_DIR + '/' + logicalPath;
   return await readTextFile(physicalPath);
 }
 
 // 保存文件内容（接收逻辑路径）
 export async function saveFileContent(logicalPath: string, content: string): Promise<void> {
-  const physicalPath = toPhysicalPath(logicalPath);
-  await writeTextFile(physicalPath, content);
+  const physicalPath = FILES_DIR + '/' + logicalPath;
+  await writeTextFile(physicalPath, content, 'existing');
 }
 
 // 创建新文件（接收完整逻辑路径，如 "foo/bar.md"）
@@ -100,77 +100,28 @@ export async function createFile(fullPath: string): Promise<string> {
     fullPath = `${fullPath}.md`;
   }
   
-  const physicalPath = toPhysicalPath(fullPath);
-  
-  // 检查文件是否已存在
-  const existing = await readTextFile(physicalPath);
-  if (existing !== null) {
-    throw new Error(`文件 "${fullPath}" 已存在`);
-  }
-  
-  // 确保父目录存在
-  const parts = fullPath.split('/').filter(Boolean);
-  if (parts.length > 1) {
-    const parentLogicalPath = parts.slice(0, -1).join('/');
-    const parentPhysicalPath = toPhysicalPath(parentLogicalPath);
-    await createDirectory(parentPhysicalPath);
-  } else {
-    // 确保 files 目录存在
-    await createDirectory(FILES_DIR);
-  }
-  
-  // 创建空文件
-  await journalLocal('新建文件', fullPath, () => writeTextFile(physicalPath, ''));
-  
+  const physicalPath = FILES_DIR + '/' + fullPath;
+  await journalLocal('新建文件', fullPath, () => writeTextFile(physicalPath, '', 'new'));
   return fullPath;
 }
 
 // 创建新文件夹（接收完整逻辑路径，如 "foo/bar"）
 export async function createFolder(fullPath: string): Promise<string> {
-  const physicalPath = toPhysicalPath(fullPath);
-  
-  // 检查文件夹是否已存在
-  try {
-    const root = await (await import('./opfsFs')).getAppRootDir();
-    const parts = physicalPath.split('/').filter(Boolean);
-    let dir: FileSystemDirectoryHandle = root;
-    for (const part of parts) {
-      dir = await dir.getDirectoryHandle(part, { create: false });
-    }
-    throw new Error(`文件夹 "${fullPath}" 已存在`);
-  } catch (error: any) {
-    if (error.message?.includes('已存在')) {
-      throw error;
-    }
-    // 目录不存在，可以创建
-  }
-  
-  // 确保父目录存在
-  const parts = fullPath.split('/').filter(Boolean);
-  if (parts.length > 1) {
-    const parentLogicalPath = parts.slice(0, -1).join('/');
-    const parentPhysicalPath = toPhysicalPath(parentLogicalPath);
-    await createDirectory(parentPhysicalPath);
-  } else {
-    // 确保 files 目录存在
-    await createDirectory(FILES_DIR);
-  }
-  
-  // 创建新目录
-  await journalLocal('新建文件夹', fullPath, () => createDirectory(physicalPath));
-  
+  if (['files', '.themes'].includes(fullPath)) throw new Error('此目录名已存在或被同步保留');
+  const physicalPath = FILES_DIR + '/' + fullPath;
+  await journalLocal('新建文件夹', fullPath, () => createDirectory(physicalPath, true));
   return fullPath;
 }
 
 // 删除文件（接收逻辑路径）
 export async function removeFile(logicalPath: string): Promise<void> {
-  const physicalPath = toPhysicalPath(logicalPath);
+  const physicalPath = FILES_DIR + '/' + logicalPath;
   await journalLocal('删除文件', logicalPath, () => deleteFile(physicalPath));
 }
 
 // 删除文件夹（递归，接收逻辑路径）
 export async function removeFolder(logicalPath: string): Promise<void> {
-  const physicalPath = toPhysicalPath(logicalPath);
+  const physicalPath = FILES_DIR + '/' + logicalPath;
   await journalLocal('删除文件夹', logicalPath, () => deleteDirectory(physicalPath));
 }
 
@@ -180,8 +131,8 @@ export async function renameFileOrFolder(oldLogicalPath: string, newName: string
   const parentPath = parts.length > 1 ? parts.slice(0, -1).join('/') : null;
   const newLogicalPath = parentPath ? `${parentPath}/${newName}` : newName;
   
-  const oldPhysicalPath = toPhysicalPath(oldLogicalPath);
-  const newPhysicalPath = toPhysicalPath(newLogicalPath);
+  const oldPhysicalPath = FILES_DIR + '/' + oldLogicalPath;
+  const newPhysicalPath = FILES_DIR + '/' + newLogicalPath;
   
   await journalLocal('重命名', oldLogicalPath, () => renameEntry(oldPhysicalPath, newPhysicalPath), newLogicalPath);
   

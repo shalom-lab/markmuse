@@ -166,6 +166,7 @@ test('same-origin workspaces keep legacy files and isolate same-name drafts and 
   assert.equal((await original.themes.listThemes())[0].name, 'Original');
   assert.equal((await named.themes.listThemes())[0].name, 'Named');
   assert.notEqual(named.keys.syncStorageKey('compare-columns'), original.keys.syncStorageKey('compare-columns'));
+  lockNames.length = 0;
   await named.opfs.renameEntry('files/note.md', 'files/renamed.md');
   assert.deepEqual(lockNames, ['markmuse-instance-test-site:rename']);
   await named.opfs.deleteDirectory('files');
@@ -618,4 +619,115 @@ test('clear journal reports when storage refuses deletion without discarding exi
   localStorage.removeItem = () => { throw new Error('Storage denied'); };
   assert.equal(journal.clearJournal(), false);
   assert.equal(journal.readJournal().length, 1);
+});
+
+function batchHarness() {
+  const root = mockDirectory('origin');
+  const locks = [];
+  let syncing = false;
+  const navigator = {
+    storage: { getDirectory: async () => root },
+    locks: { request: async (name, options, callback) => {
+      locks.push(name);
+      return typeof options === 'function' ? options() : callback(syncing ? null : { name });
+    } },
+  };
+  const opfs = load('src/storage/opfsFs.ts', { './syncStorageKeys': syncKeys() }, { navigator, DOMException });
+  return { opfs, locks, setSyncing: () => { syncing = true; } };
+}
+
+test('mixed batch moves nested and empty folders intact; parent covers selected child; stale save cannot recreate old path', async () => {
+  const { opfs } = batchHarness();
+  await opfs.writeTextFile('files/folder/nested/稿件.md', 'nested');
+  await opfs.createDirectory('files/folder/empty');
+  await opfs.writeTextFile('files/other.md', 'misc');
+  await opfs.createDirectory('files/target');
+  const result = await opfs.moveSelected(['folder/nested/稿件.md', 'folder', 'other.md'], 'target');
+  assert.equal(result.failed.length, 0);
+  assert.equal(result.changed.length, 2);
+  assert.equal(await opfs.readTextFile('files/target/folder/nested/稿件.md'), 'nested');
+  assert.equal(await opfs.readTextFile('files/target/other.md'), 'misc');
+  assert.equal(await opfs.readTextFile('files/folder/nested/稿件.md'), null);
+  assert.ok((await opfs.listAllEntries()).some(item => item.path === 'files/target/folder/empty' && item.isDirectory));
+  await assert.rejects(opfs.writeTextFile('files/target/other.md', 'wrong', 'new'), /已存在/);
+  assert.equal(await opfs.readTextFile('files/target/other.md'), 'misc');
+  await assert.rejects(opfs.writeTextFile('files/other.md', 'stale', 'existing'), { name: 'NotFoundError' });
+  await assert.rejects(opfs.moveSelected(['target'], 'target/folder/empty'), /自身/);
+});
+
+test('move preflight rejects existing targets, same-name selections, missing sources and bad paths with no changes', async () => {
+  const { opfs } = batchHarness();
+  for (const path of ['left/a.md', 'right/a.md', 'target/a.md', 'b.md']) await opfs.writeTextFile('files/' + path, path);
+  await assert.rejects(opfs.moveSelected(['b.md', 'left/a.md'], 'target'), /同名/);
+  assert.equal(await opfs.readTextFile('files/target/b.md'), null);
+  assert.equal(await opfs.readTextFile('files/target/a.md'), 'target/a.md');
+  await opfs.deleteFile('files/target/a.md');
+  await assert.rejects(opfs.moveSelected(['left/a.md', 'right/a.md'], 'target'), /同名/);
+  await assert.rejects(opfs.deleteSelected(['b.md', 'missing.md']), /找不到/);
+  await assert.rejects(opfs.moveSelected(['../b.md'], 'target'), /路径无效/);
+  assert.equal(await opfs.readTextFile('files/b.md'), 'b.md');
+});
+
+test('second copy fails: whole batch leaves originals and removes partial destinations', async () => {
+  const { opfs } = batchHarness();
+  await opfs.writeTextFile('files/a.md', 'first');
+  await opfs.writeTextFile('files/b.md', 'second');
+  await opfs.createDirectory('files/target');
+  const files = await (await opfs.getAppRootDir()).getDirectoryHandle('files');
+  const target = await files.getDirectoryHandle('target');
+  const open = target.getFileHandle;
+  target.getFileHandle = async (name, options) => {
+    const handle = await open(name, options);
+    if (name === 'b.md') handle.createWritable = async () => ({
+      write: async () => { throw new Error('quota'); }, abort: async () => {},
+    });
+    return handle;
+  };
+  await assert.rejects(opfs.moveSelected(['a.md', 'b.md'], 'target'), /原位置未删/);
+  assert.equal(await opfs.readTextFile('files/a.md'), 'first');
+  assert.equal(await opfs.readTextFile('files/b.md'), 'second');
+  assert.equal((await opfs.listDirectory('files/target')).length, 0);
+});
+
+test('partial source removal keeps a verified destination; delete deduplicates folders and leaves unrelated files', async () => {
+  const { opfs, setSyncing } = batchHarness();
+  await opfs.writeTextFile('files/a.md', 'first');
+  await opfs.writeTextFile('files/folder/b.md', 'second');
+  await opfs.createDirectory('files/target');
+  const files = await (await opfs.getAppRootDir()).getDirectoryHandle('files');
+  const remove = files.removeEntry;
+  files.removeEntry = async (name, options) => {
+    if (name === 'a.md') throw new Error('busy');
+    return remove(name, options);
+  };
+  const moved = await opfs.moveSelected(['a.md', 'folder'], 'target');
+  assert.equal(moved.changed.length, 1);
+  assert.equal(moved.failed.length, 1);
+  assert.equal(await opfs.readTextFile('files/a.md'), 'first');
+  assert.equal(await opfs.readTextFile('files/target/a.md'), 'first');
+  const deleted = await opfs.deleteSelected(['target/folder/b.md', 'target/folder']);
+  assert.equal(deleted.changed.length, 1);
+  assert.equal(await opfs.readTextFile('files/target/folder/b.md'), null);
+  setSyncing();
+  await assert.rejects(opfs.deleteSelected(['target/a.md']), /正在同步/);
+  assert.equal(await opfs.readTextFile('files/target/a.md'), 'first');
+});
+
+test('EditorPage flushes and follows a draft when its parent folder moves in a batch and closes it when deleted', async () => {
+  const { component, files } = editorHarness();
+  await component('FileTree').onSelectFile('folder/a.md');
+  component('MarkdownEditor').onChange('not yet saved');
+  await component('FileTree').onBatchMutate(async () => {
+    assert.equal(files.get('folder/a.md'), 'not yet saved');
+    files.set('target/folder/a.md', files.get('folder/a.md'));
+    files.delete('folder/a.md');
+    return { changed: [{ from: 'folder', to: 'target/folder' }], failed: [] };
+  });
+  assert.equal(component('MarkdownEditor').currentFilePath, 'target/folder/a.md');
+  assert.equal(component('MarkdownEditor').content, 'not yet saved');
+  await component('FileTree').onBatchMutate(async () => {
+    files.delete('target/folder/a.md');
+    return { changed: [{ from: 'target/folder', to: null }], failed: [] };
+  });
+  assert.equal(component('MarkdownEditor'), undefined);
 });

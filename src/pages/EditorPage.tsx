@@ -1,3 +1,4 @@
+import type { BatchResult } from '../storage/opfsFs';
 import { journalLocal } from '../sync/journal';
 import { DraftSession } from '../storage/draftSession';
 import { registerSyncPreparation } from '../sync/syncCoordinator';
@@ -159,6 +160,24 @@ export default function EditorPage() {
       if (current && (current === path || current.startsWith(path + '/'))) {
         showDraft(nextPath === null ? null : nextPath + current.slice(path.length), nextPath === null ? '' : draft.current.content);
       }
+    } finally { endTransition(); }
+  };
+
+  const handleBatchMutation = async (operation: () => Promise<BatchResult>) => {
+    startTransition();
+    try {
+      await flushDraft();
+      const result = await operation();
+      const current = draft.current.path;
+      const change = current && result.changed.find(({ from }) => current === from || current.startsWith(from + '/'));
+      if (change && current) {
+        const next = change.to === null ? null : change.to + current.slice(change.from.length);
+        showDraft(next, next === null ? '' : draft.current.content);
+      } else if (current && result.failed.some(({ path }) => current === path || current.startsWith(path + '/'))) {
+        try { if ((await getFileContent(current)) === null) showDraft(null); }
+        catch { /* Retain the visible draft if its existence can't be checked. */ }
+      }
+      return result;
     } finally { endTransition(); }
   };
 
@@ -590,6 +609,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
             currentFilePath={currentFilePath} 
             onSelectFile={handleSelectFile}
             onMutate={handleFileMutation}
+            onBatchMutate={handleBatchMutation}
             isCollapsed={isSidebarCollapsed}
             onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           />

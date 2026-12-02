@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { FolderInput } from 'lucide-react';
+import { FolderInput, ListChecks, Trash2 } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
-import { buildFileTree, removeFile, removeFolder, createFile, createFolder, renameFileOrFolder, moveFileToFolder } from '../storage/fileTreeService';
+import { buildFileTree, removeFile, removeFolder, createFile, createFolder, renameFileOrFolder } from '../storage/fileTreeService';
+import { canMoveSelection, deleteSelected, moveSelected, selectionRoots, type BatchResult } from '../storage/opfsFs';
+import { startJournal } from '../sync/journal';
 import { getGitHubConfig } from '../services/settingsStorage';
 import { syncAllMarkdownFiles } from '../sync/syncEngine';
 import { showToast } from '../utils/toast';
@@ -12,11 +14,23 @@ interface Props {
     currentFilePath?: string | null;
     onSelectFile: (filePath: string) => void;
     onMutate: (path: string, operation: () => Promise<string | null>) => Promise<void>;
+    onBatchMutate: (operation: () => Promise<BatchResult>) => Promise<BatchResult>;
     isCollapsed?: boolean;
     onToggleCollapse?: () => void;
 }
 
+interface TreeSelection {
+    active: boolean;
+    selected: Set<string>;
+    toggle: (path: string) => void;
+    startDrag: (event: React.DragEvent, path: string) => void;
+    endDrag: () => void;
+    target: (path: string) => React.HTMLAttributes<HTMLDivElement>;
+    dropPath: string | null;
+}
+
 interface TreeNodeProps {
+    selection: TreeSelection;
     node: FileTreeNode;
     level: number;
     currentFilePath?: string | null;
@@ -38,6 +52,7 @@ interface TreeNodeProps {
 
 const TreeNode: React.FC<TreeNodeProps> = ({ 
     node, 
+    selection,
     level, 
     currentFilePath,
     expandedPaths,
@@ -64,6 +79,8 @@ const TreeNode: React.FC<TreeNodeProps> = ({
     const handleClick = () => {
         if (node.type === 'folder') {
             onToggle(node.path);
+        } else if (selection.active) {
+            selection.toggle(node.path);
         } else {
             onSelect(node.path);
         }
@@ -71,6 +88,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
 
     const handleDoubleClick = async (e: React.MouseEvent) => {
         e.stopPropagation();
+        if (selection.active) return;
         setIsEditing(true);
         setEditValue(node.type === 'file' ? node.name.replace(/\.md$/, '') : node.name);
     };
@@ -160,11 +178,21 @@ const TreeNode: React.FC<TreeNodeProps> = ({
     return (
         <div>
             <div
-                className={`group flex items-center px-2 py-1 hover:bg-gray-100 cursor-pointer rounded ${isActive ? 'bg-blue-50' : ''}`}
+                className={`group flex items-center px-2 py-1 hover:bg-gray-100 cursor-pointer rounded ${selection.dropPath === node.path ? 'bg-blue-100 ring-1 ring-inset ring-blue-500' : selection.selected.has(node.path) || isActive ? 'bg-blue-50' : ''}`}
                 style={{ paddingLeft: `${level * 20 + 8}px` }}
                 onClick={handleClick}
                 onDoubleClick={handleDoubleClick}
+                draggable={!isEditing}
+                onDragStart={event => {
+                    if ((event.target as HTMLElement).closest('button,input')) { event.preventDefault(); return; }
+                    selection.startDrag(event, node.path);
+                }}
+                onDragEnd={selection.endDrag}
+                {...(node.type === 'folder' ? selection.target(node.path) : {})}
             >
+                {selection.active && <input type="checkbox" checked={selection.selected.has(node.path)}
+                    aria-label={`选择 ${node.path}`} className="mr-1.5 shrink-0 accent-blue-600"
+                    onClick={event => event.stopPropagation()} onChange={() => selection.toggle(node.path)} />}
                 {node.type === 'folder' && (
                     <span className="mr-1 text-sm">
                         {isExpanded ? '📂' : '📁'}
@@ -210,7 +238,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                 )}
                 
                 {/* 操作按钮 - 悬停时显示 */}
-                {!isEditing && (
+                {!isEditing && !selection.active && (
                     <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 flex items-center space-x-1 ml-2">
                         {node.type === 'folder' && (
                             <>
@@ -237,13 +265,11 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                         >
                             ✏️
                         </button>
-                        {node.type === 'file' && (
-                            <button type="button" title="移动到…" aria-label="移动到…"
+                        <button type="button" title="移动到…" aria-label="移动到…"
                                 className="rounded p-1 text-slate-600 hover:bg-gray-200"
                                 onClick={event => { event.stopPropagation(); onMove(node.path); }}>
                                 <FolderInput className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                        )}
+                        </button>
                         <button
                             onClick={handleDelete}
                             className="p-1 hover:bg-red-100 rounded text-red-500 text-xs"
@@ -299,6 +325,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                         <TreeNode
                             key={child.path}
                             node={child}
+                            selection={selection}
                             level={level + 1}
                             currentFilePath={currentFilePath}
                             expandedPaths={expandedPaths}
@@ -329,7 +356,7 @@ interface CreatingNode {
     tempId: string;
 }
 
-export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCollapsed = false, onToggleCollapse }: Props) {
+export default function FileTree({ currentFilePath, onSelectFile, onMutate, onBatchMutate, isCollapsed = false, onToggleCollapse }: Props) {
     const [fileTree, setFileTree] = useState<FileTreeNode[]>([]);
     const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
     const [creatingNode, setCreatingNode] = useState<CreatingNode | null>(null);
@@ -346,38 +373,105 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
     } | null>(null);
     const [isSyncing, setIsSyncing] = useState(false);
 
-    const [movePath, setMovePath] = useState<string | null>(null);
+    const [movePaths, setMovePaths] = useState<string[]>([]);
     const [destination, setDestination] = useState<string | null>(null);
     const [moveError, setMoveError] = useState('');
     const [isMoving, setIsMoving] = useState(false);
+    const [multi, setMulti] = useState(false);
+    const [selected, setSelected] = useState<Set<string>>(new Set());
+    const [deletePaths, setDeletePaths] = useState<string[]>([]);
+    const [deleteError, setDeleteError] = useState('');
+    const [dropPath, setDropPath] = useState<string | null>(null);
+    const [dragging, setDragging] = useState(false);
+    const dragPaths = useRef<string[]>([]);
+    const batchBusy = useRef(false);
     const moveDialog = useRef<HTMLDialogElement>(null);
+    const batchDeleteDialog = useRef<HTMLDialogElement>(null);
+    const marked = selectionRoots([...selected]);
 
     useEffect(() => {
-        if (movePath && moveDialog.current && !moveDialog.current.open) moveDialog.current.showModal();
-    }, [movePath]);
+        if (movePaths.length && moveDialog.current && !moveDialog.current.open) moveDialog.current.showModal();
+    }, [movePaths]);
+    useEffect(() => {
+        if (deletePaths.length && batchDeleteDialog.current && !batchDeleteDialog.current.open) batchDeleteDialog.current.showModal();
+    }, [deletePaths]);
 
-    const openMove = (path: string) => {
-        setMovePath(path);
-        setDestination(null);
+    const openMove = (paths: string[], target: string | null = null) => {
+        if (batchBusy.current) return;
+        setMovePaths(selectionRoots(paths));
+        setDestination(target);
         setMoveError('');
     };
-
     const closeMove = () => {
         moveDialog.current?.close();
-        setMovePath(null);
+        setMovePaths([]);
     };
-
+    const closeBatchDelete = () => {
+        batchDeleteDialog.current?.close();
+        setDeletePaths([]);
+        setDeleteError('');
+    };
+    const collectPaths = (nodes: FileTreeNode[]): string[] =>
+        nodes.flatMap(node => [node.path, ...collectPaths(node.children ?? [])]);
     const collectFolders = (nodes: FileTreeNode[]): string[] =>
         nodes.flatMap(node => node.type === 'folder' ? [node.path, ...collectFolders(node.children ?? [])] : []);
+    const destinations = ['', ...collectFolders(fileTree)].filter(path => canMoveSelection(movePaths, path));
 
-    const currentParent = movePath?.split('/').slice(0, -1).join('/');
-    const destinations = movePath ? ['', ...collectFolders(fileTree)].filter(path => path !== currentParent) : [];
+    const stopDrag = () => {
+        dragPaths.current = [];
+        setDragging(false);
+        setDropPath(null);
+    };
+    const selection: TreeSelection = {
+        active: multi,
+        selected,
+        toggle: path => setSelected(previous => {
+            const next = new Set(previous);
+            if (next.has(path)) next.delete(path);
+            else next.add(path);
+            return next;
+        }),
+        startDrag: (event, path) => {
+            if (batchBusy.current) { event.preventDefault(); return; }
+            dragPaths.current = selected.has(path) ? marked : [path];
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('application/x-markmuse-entry', 'move');
+            setDragging(true);
+        },
+        endDrag: stopDrag,
+        dropPath,
+        target: path => ({
+            onDragOver: event => {
+                if (!canMoveSelection(dragPaths.current, path)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                setDropPath(path);
+            },
+            onDragLeave: event => {
+                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                setDropPath(previous => previous === path ? null : previous);
+            },
+            onDrop: event => {
+                const paths = dragPaths.current;
+                if (!canMoveSelection(paths, path)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                stopDrag();
+                openMove(paths, path);
+            },
+        }),
+    };
 
     // 加载文件树
     const loadFileTree = async () => {
         try {
             const tree = await buildFileTree();
             setFileTree(tree);
+            const existing = new Set(collectPaths(tree));
+            setSelected(previous => {
+                const valid = [...previous].filter(path => existing.has(path));
+                return valid.length === previous.size ? previous : new Set(valid);
+            });
         } catch (error) {
             console.error('加载文件树失败:', error);
         }
@@ -399,7 +493,7 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                 currentPath = currentPath ? `${currentPath}/${part}` : part;
                 pathsToExpand.add(currentPath);
             }
-            setExpandedPaths(pathsToExpand);
+            setExpandedPaths(previous => new Set([...previous, ...pathsToExpand]));
         }
     }, [currentFilePath]);
 
@@ -542,12 +636,35 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
         }
     };
 
+    const runBatch = async (paths: string[], target: string | null) => {
+        const log = startJournal(target === null ? '批量删除' : paths.length > 1 ? '批量移动' : '移动文件或文件夹');
+        try {
+            const result = await onBatchMutate(() => target === null ? deleteSelected(paths) : moveSelected(paths, target));
+            for (const { from, to } of result.changed) log.add(to === null ? '删除本地' : `${from} → ${to}`, from);
+            for (const { path, reason } of result.failed) log.add(reason, path);
+            log.finish(result.failed.length ? (result.changed.length ? '部分完成' : '失败') : '完成',
+                `${target === null ? '删除' : '移动'} ${result.changed.length} 项${result.failed.length ? ` · 未完整处理 ${result.failed.length} 项` : ''} · 未修改 GitHub`);
+            return result;
+        } catch (error) {
+            for (const path of paths) log.add('目标或来源未通过检查，或操作无法完成', path);
+            log.finish('失败', '本地操作未完成，未修改 GitHub');
+            throw error;
+        }
+    };
+
+    const applyBatchSelection = (result: BatchResult) => {
+        setSelected(previous => new Set([...previous].filter(path =>
+            !result.changed.some(({ from }) => path === from || path.startsWith(from + '/')))));
+    };
+
     const confirmMove = async () => {
-        if (!movePath || destination === null || !destinations.includes(destination) || isMoving) return;
+        if (!movePaths.length || destination === null || !destinations.includes(destination) || batchBusy.current) return;
+        batchBusy.current = true;
         setIsMoving(true);
         setMoveError('');
         try {
-            await onMutate(movePath, () => moveFileToFolder(movePath, destination || null));
+            const result = await runBatch(movePaths, destination);
+            applyBatchSelection(result);
             setExpandedPaths(previous => {
                 const next = new Set(previous);
                 const parts = destination.split('/').filter(Boolean);
@@ -555,17 +672,38 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                 return next;
             });
             closeMove();
-            await loadFileTree();
-            showToast('已移动到' + (destination ? '「' + destination + '」' : '根目录'), { type: 'success' });
+            showToast(result.failed.length ? `已移动 ${result.changed.length} 项。另有 ${result.failed.length} 项需检查，详见日志。`
+                : `已移动 ${result.changed.length} 项到${destination ? '「' + destination + '」' : '根目录'}`,
+                { type: result.failed.length ? 'warning' : 'success' });
         } catch (error) {
             setMoveError(error instanceof Error ? error.message : '移动失败，请重试');
-            await loadFileTree();
         } finally {
+            await loadFileTree();
+            batchBusy.current = false;
             setIsMoving(false);
         }
     };
 
-    // 增量推送
+    const confirmBatchDelete = async () => {
+        if (!deletePaths.length || batchBusy.current) return;
+        batchBusy.current = true;
+        setIsMoving(true);
+        setDeleteError('');
+        try {
+            const result = await runBatch(deletePaths, null);
+            applyBatchSelection(result);
+            closeBatchDelete();
+            showToast(result.failed.length ? `已删除 ${result.changed.length} 项，另有 ${result.failed.length} 项未完整删除，详见日志。`
+                : `已删除 ${result.changed.length} 项`, { type: result.failed.length ? 'warning' : 'success' });
+        } catch (error) {
+            setDeleteError(error instanceof Error ? error.message : '删除失败，请重试');
+        } finally {
+            await loadFileTree();
+            batchBusy.current = false;
+            setIsMoving(false);
+        }
+    };
+
     const handleSync = async () => {
         const githubConfig = getGitHubConfig();
         if (!githubConfig || !githubConfig.repo || !githubConfig.token) {
@@ -631,6 +769,10 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                 <div className="flex items-center space-x-1">
                     {!isCollapsed && (
                         <>
+                            <button type="button" aria-pressed={multi}
+                                onClick={() => { setMulti(!multi); setSelected(new Set()); }}
+                                className={`flex items-center gap-1 rounded px-1.5 py-1 text-xs ${multi ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-100'}`}
+                                title="多选文件和文件夹"><ListChecks size={14} aria-hidden="true" />{multi ? '退出多选' : '多选'}</button>
                             <button
                                 onClick={() => handleStartCreate('file', null)}
                                 className="p-1 hover:bg-gray-100 rounded text-gray-600 transition-colors"
@@ -667,7 +809,20 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
             
             {!isCollapsed && (
                 <>
-                    
+                    {multi && <div className="flex flex-wrap items-center justify-between gap-1 border-b bg-blue-50/50 px-2 py-1.5 text-xs text-slate-700">
+                        <span role="status">已选 {marked.length} 项</span>
+                        <div className="flex gap-1">
+                            <button type="button" disabled={!marked.length || isMoving} onClick={() => openMove(marked)}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-blue-100 disabled:opacity-40">
+                                <FolderInput size={13} aria-hidden="true" />批量移动</button>
+                            <button type="button" disabled={!marked.length || isMoving} onClick={() => { setDeletePaths(marked); setDeleteError(''); }}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-rose-800 hover:bg-rose-100 disabled:opacity-40">
+                                <Trash2 size={13} aria-hidden="true" />批量删除</button>
+                        </div>
+                    </div>}
+                    {dragging && <div {...selection.target('')} className={`mx-2 mt-2 rounded border border-dashed px-2 py-1.5 text-xs ${dropPath === '' ? 'border-blue-600 bg-blue-100 text-blue-800' : 'border-slate-300 text-slate-600'}`}>
+                        拖到这里移至根目录
+                    </div>}
                     <div className="flex-1 overflow-y-auto overflow-x-hidden p-2 min-w-0">
                         <div className="min-w-[240px]">
                             {fileTree.length === 0 && !creatingNode ? (
@@ -729,7 +884,8 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                                             onDelete={handleDelete}
                                             onCreate={handleStartCreate}
                                             onRename={handleRename}
-                                             onMove={openMove}
+                                            selection={selection}
+                                            onMove={path => openMove([path])}
                                             creatingNode={creatingNode}
                                             creatingName={creatingName}
                                             setCreatingName={setCreatingName}
@@ -807,14 +963,14 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                 )}
             </div>
 
-            {movePath && (
+            {movePaths.length > 0 && (
                 <dialog ref={moveDialog} aria-labelledby="move-file-title"
                     onCancel={event => { event.preventDefault(); if (!isMoving) closeMove(); }}
                     className="w-[calc(100%_-_2rem)] max-w-md rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/35">
                     <form onSubmit={event => { event.preventDefault(); void confirmMove(); }}>
                         <header className="border-b border-slate-100 px-5 py-4">
                             <h2 id="move-file-title" className="font-semibold">移动到文件夹</h2>
-                            <p className="mt-1 break-all text-sm text-slate-500">{movePath.split('/').pop()}</p>
+                            <p className="mt-1 break-all text-sm text-slate-500">{movePaths.length === 1 ? movePaths[0] : `已选 ${movePaths.length} 项（子项随文件夹一起移动）`}</p>
                         </header>
                         <div className="space-y-2 px-5 py-4">
                             <label htmlFor="move-file-target" className="block text-sm font-medium">目标文件夹</label>
@@ -825,6 +981,9 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                                 <option value="none" disabled>{destinations.length ? '请选择目标文件夹' : '没有其他文件夹可选'}</option>
                                 {destinations.map(path => <option key={path} value={'folder:' + path}>{path || '根目录'}</option>)}
                             </select>
+                            {movePaths.length > 1 && <ul className="max-h-24 overflow-auto rounded bg-slate-50 p-2 text-xs text-slate-600">
+                                {movePaths.map(path => <li key={path} className="break-all py-0.5">{path}</li>)}
+                            </ul>}
                             <p className="text-xs text-slate-500">只移动本地文件，不删除 GitHub 上的旧路径。</p>
                             {moveError && <p role="alert" className="text-sm text-red-700">{moveError}</p>}
                         </div>
@@ -839,6 +998,25 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                     </form>
                 </dialog>
             )}
+
+            {deletePaths.length > 0 && <dialog ref={batchDeleteDialog} aria-labelledby="batch-delete-title"
+                onCancel={event => { event.preventDefault(); if (!batchBusy.current) closeBatchDelete(); }}
+                className="w-[calc(100%_-_2rem)] max-w-md rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-900/35">
+                <h2 id="batch-delete-title" className="font-semibold">删除 {deletePaths.length} 项？</h2>
+                <p className="mt-2 text-sm text-slate-600">文件夹内的全部内容也会删除。仅删除本地，不影响 GitHub。此操作无法撤销。</p>
+                <ul className="mt-3 max-h-36 overflow-auto rounded bg-slate-50 p-2 text-sm text-slate-700">
+                    {deletePaths.map(path => <li key={path} className="break-all px-1 py-0.5">{path}</li>)}
+                </ul>
+                {deleteError && <p role="alert" className="mt-2 text-sm text-rose-800">{deleteError}</p>}
+                <div className="mt-4 flex justify-end gap-2">
+                    <button autoFocus type="button" onClick={closeBatchDelete} disabled={isMoving}
+                        className="rounded-md border border-slate-200 px-3 py-1.5 text-sm disabled:opacity-50">取消</button>
+                    <button type="button" onClick={() => void confirmBatchDelete()} disabled={isMoving}
+                        className="rounded-md bg-rose-700 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                        {isMoving ? '正在删除…' : '确认删除'}
+                    </button>
+                </div>
+            </dialog>}
 
             <ConfirmDialog
                 isOpen={!!deleteConfirm}

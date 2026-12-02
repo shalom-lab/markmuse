@@ -1,7 +1,7 @@
 import { syncStorageKey } from '../storage/syncStorageKeys';
 import type { GitHubConfig } from '../types/type';
 
-export type JournalKind = '移动文件' | '重命名' | '新建文件' | '新建文件夹' | '删除文件' | '删除文件夹' | '清空本地文稿' | '手动保存' | '新建主题' | '更新主题' | '删除主题'
+export type JournalKind = '批量移动' | '批量删除' | '移动文件或文件夹' | '移动文件' | '重命名' | '新建文件' | '新建文件夹' | '删除文件' | '删除文件夹' | '清空本地文稿' | '手动保存' | '新建主题' | '更新主题' | '删除主题'
   | '手动增量推送' | '自动增量推送' | '覆盖本地' | '覆盖远程' | '只读检查';
 export type Step = { label: string; local?: string; remote?: string };
 export type JournalEntry = {
