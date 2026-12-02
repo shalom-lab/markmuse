@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, ChevronRight, Clipboard, FileText, History, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, ChevronRight, Clipboard, FileText, Trash2 } from 'lucide-react';
 import { getGitHubConfig } from '../services/settingsStorage';
 import { inspectStorage } from '../sync/storageComparison';
 import { JOURNAL_EVENT, JOURNAL_LIMIT, clearJournal, journalIsPersisted, journalText, readJournal, remoteTarget } from '../sync/journal';
@@ -75,12 +75,9 @@ export default function ActivityJournal() {
       <div className="mx-auto max-w-5xl space-y-5 p-3 sm:p-6 lg:p-8">
         <header className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-900 text-white"><History size={20} aria-hidden="true" /></span>
-              <div>
-                <h1 id="activity-title" className="text-lg font-semibold tracking-tight text-slate-900">工作区日志</h1>
-                <p className="mt-0.5 text-xs text-slate-600">本地操作、GitHub 同步与差异检查</p>
-              </div>
+            <div className="min-w-0">
+              <h1 id="activity-title" className="text-lg font-semibold tracking-tight text-slate-900">工作区日志</h1>
+              <p className="mt-0.5 text-xs text-slate-600">本地操作、GitHub 同步与差异检查</p>
             </div>
             <button type="button" ref={clearButton} className={button + ' hover:border-rose-200 hover:bg-rose-50 hover:text-rose-800'}
               disabled={!entries.length} onClick={() => clearDialog.current?.showModal()}>
