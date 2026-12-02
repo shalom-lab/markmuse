@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { FolderInput, ListChecks, Trash2 } from 'lucide-react';
+import { FolderInput, SquareCheckBig, Trash2 } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
 import { buildFileTree, removeFile, removeFolder, createFile, createFolder, renameFileOrFolder } from '../storage/fileTreeService';
@@ -762,6 +762,9 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, onBa
         }
     };
 
+    const toolbarIcon = 'grid size-7 shrink-0 place-items-center rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500';
+    const toolbarNeutral = toolbarIcon + ' text-gray-600 hover:bg-gray-100';
+
     return (
         <div className="h-full flex flex-col relative overflow-hidden">
             {/* 工具栏 - 始终显示 */}
@@ -769,23 +772,25 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, onBa
                 <div className="flex items-center space-x-1">
                     {!isCollapsed && (
                         <>
-                            <button type="button" aria-pressed={multi}
+                            <button type="button" aria-label="多选" aria-pressed={multi}
                                 onClick={() => { setMulti(!multi); setSelected(new Set()); }}
-                                className={`flex items-center gap-1 rounded px-1.5 py-1 text-xs ${multi ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-100'}`}
-                                title="多选文件和文件夹"><ListChecks size={14} aria-hidden="true" />{multi ? '退出多选' : '多选'}</button>
-                            <button
+                                className={multi ? toolbarIcon + ' bg-blue-50 text-blue-700 hover:bg-blue-100' : toolbarNeutral}
+                                title={multi ? '退出多选' : '多选文件和文件夹'}>
+                                <SquareCheckBig size={15} aria-hidden="true" />
+                            </button>
+                            <button type="button" aria-label="新建文件"
                                 onClick={() => handleStartCreate('file', null)}
-                                className="p-1 hover:bg-gray-100 rounded text-gray-600 transition-colors"
+                                className={toolbarNeutral}
                                 title="新建文件"
                             >
-                                <span className="text-sm">📄</span>
+                                <span className="text-sm leading-none" aria-hidden="true">📄</span>
                             </button>
-                            <button
+                            <button type="button" aria-label="新建文件夹"
                                 onClick={() => handleStartCreate('folder', null)}
-                                className="p-1 hover:bg-gray-100 rounded text-gray-600 transition-colors"
+                                className={toolbarNeutral}
                                 title="新建文件夹"
                             >
-                                <span className="text-sm">📁</span>
+                                <span className="text-sm leading-none" aria-hidden="true">📁</span>
                             </button>
                         </>
                     )}
