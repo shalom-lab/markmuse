@@ -23,7 +23,7 @@ function readColumnPreference() {
 
 const baseCss = `
   *, *::before, *::after { box-sizing: border-box; }
-  #markmuse { display: flow-root; min-height: 100%; padding: 0 1rem; overflow-wrap: anywhere; }
+  #markmuse { display: flow-root; padding: 0 1rem; overflow-wrap: anywhere; }
   #markmuse :where(h1, h2, h3, h4, h5, h6, p, pre, blockquote, ul, ol, figure) { margin: 0; }
   #markmuse :where(h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: inherit; }
   #markmuse :where(ul, ol) { list-style: none; padding: 0; }
@@ -51,8 +51,8 @@ function ThemeCard({ theme, markup }: { theme: Theme; markup: string }) {
   }, [markup, theme.css]);
 
   return (
-    <article className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <h2 className="flex min-h-10 items-center gap-2 border-b border-slate-100 px-3.5 text-sm font-medium text-slate-700">
+    <article className="flex max-h-[min(64dvh,42rem)] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <h2 className="flex min-h-10 shrink-0 items-center gap-2 border-b border-slate-100 px-3.5 text-sm font-medium text-slate-700">
         <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" />
         {theme.name}
       </h2>
@@ -63,7 +63,7 @@ function ThemeCard({ theme, markup }: { theme: Theme; markup: string }) {
         tabIndex={0}
         onClick={event => event.preventDefault()}
         onAuxClick={event => event.preventDefault()}
-        className="h-[min(64vh,42rem)] min-h-56 overflow-auto [contain:layout_paint] focus-visible:outline-blue-500"
+        className="min-h-0 overflow-auto [contain:layout_paint] focus-visible:outline-blue-500"
       />
     </article>
   );
