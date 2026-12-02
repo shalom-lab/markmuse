@@ -1,3 +1,4 @@
+import { remoteFilePath, safeFailure, startJournal, type Journal, type JournalKind } from './journal';
 import { withSyncLock } from './syncCoordinator';
 import { listAllEntries, readTextFile, writeTextFile, deleteFile } from '../storage/opfsFs';
 import { GitHubClient } from './githubClient';
@@ -12,6 +13,7 @@ export interface SyncResult {
   pulled: number;      // 拉取的文件数
   deleted: number;    // 删除的文件数
   skipped: number;    // 跳过的文件数
+  preservedRemote?: number;
   errors: string[];   // 错误列表
 }
 
@@ -41,21 +43,43 @@ export async function checkRemoteHasData(cfg: GitHubConfig): Promise<boolean> {
   }
 }
 
-/** Push only when the remote still matches our last successful sync. */
-export function syncAllMarkdownFiles(cfg: GitHubConfig): Promise<SyncResult> {
-  return withSyncLock(() => pushIncremental(cfg));
+async function loggedSync(cfg: GitHubConfig, kind: JournalKind, operation: (log: Journal) => Promise<SyncResult>, changesLocal = false) {
+  const log = startJournal(kind, cfg);
+  try {
+    const result = await withSyncLock(() => operation(log), changesLocal);
+    const direction = changesLocal ? '远程 → 本地' : '本地 → 远程';
+    const counts = [result.pushed ? `推送 ${result.pushed}` : '', result.pulled ? `拉取 ${result.pulled}` : '',
+      result.deleted ? `删除${changesLocal ? '本地' : '远程'} ${result.deleted}` : '',
+      result.skipped ? `已一致 ${result.skipped}` : '', result.preservedRemote ? `保留仅远程 ${result.preservedRemote}` : '', result.errors.length ? `未完成 ${result.errors.length}` : ''].filter(Boolean);
+    const changed = result.pushed + result.pulled + result.deleted;
+    log.finish(result.errors.length ? (changed ? '部分完成' : '失败') : '完成',
+      `${direction} · ${counts.join(' · ') || '无变更'}`);
+    return result;
+  } catch (error) {
+    log.add(safeFailure(error));
+    log.finish('失败', '未确认操作完成');
+    throw error;
+  }
 }
 
-async function pushIncremental(cfg: GitHubConfig): Promise<SyncResult> {
+/** Push only when the remote still matches our last successful sync. */
+export function syncAllMarkdownFiles(cfg: GitHubConfig, trigger: 'manual' | 'auto' = 'manual'): Promise<SyncResult> {
+  return loggedSync(cfg, trigger === 'auto' ? '自动增量推送' : '手动增量推送', log => pushIncremental(cfg, log));
+}
+
+async function pushIncremental(cfg: GitHubConfig, log: Journal): Promise<SyncResult> {
   const client = new GitHubClient(cfg);
   const result: SyncResult = { pushed: 0, pulled: 0, deleted: 0, skipped: 0, errors: [] };
   try {
     const remoteFiles = await client.listMarkMuseFiles();
     const remote = new Map(remoteFiles.map(file => [file.localPath, file.sha]));
     const entries = await listAllEntries();
+    const matchingPaths = new Set<string>();
     for (const file of entries) {
       if (file.isDirectory || !(file.path.startsWith('files/') && file.path.endsWith('.md') || file.path.startsWith('.themes/') && file.path.endsWith('.css'))) continue;
       const path = toLogicalPath(file.path);
+      matchingPaths.add(path);
+      let conflictLogged = false;
       try {
         const content = await readTextFile(file.path);
         if (content === null) throw new Error('无法读取本地文件，已停止推送此文件');
@@ -68,6 +92,8 @@ async function pushIncremental(cfg: GitHubConfig): Promise<SyncResult> {
           continue;
         }
         if (remoteSha !== baseline) {
+          conflictLogged = true;
+          log.add(remoteSha ? '远程版本与上次同步不同，未覆盖' : '远程已删除，未重新创建', path, remoteFilePath(cfg, path));
           throw new Error(remoteSha
             ? '远程存在未同步的版本，已保留两边内容，请先备份并处理差异'
             : '远程文件已删除，已暂停推送以免重新创建');
@@ -76,11 +102,22 @@ async function pushIncremental(cfg: GitHubConfig): Promise<SyncResult> {
         await client.putFile(path, content, remoteSha, 'Update ' + path);
         updateFileBaseline(path, sha, cfg);
         result.pushed++;
+        log.add(remoteSha ? '更新远程' : '新建远程', path, remoteFilePath(cfg, path));
       } catch (error: any) {
         result.errors.push(path + ': ' + (error?.message || '推送失败'));
+        if (!conflictLogged) log.add(safeFailure(error), path, remoteFilePath(cfg, path));
+      }
+    }
+    const base = (cfg.basePath ? cfg.basePath + '/' : '') + '.markmuse/';
+    for (const file of remoteFiles) {
+      const relative = file.repoPath.slice(base.length);
+      if (file.repoPath.startsWith(base) && (/^files\/.*\.md$/i.test(relative) || /^\.themes\/.*\.css$/i.test(relative)) && !matchingPaths.has(file.localPath)) {
+        result.preservedRemote = (result.preservedRemote ?? 0) + 1;
+        log.add('仅远程：增量推送保留此路径', file.localPath, file.repoPath);
       }
     }
   } catch (error: any) {
+    log.add(safeFailure(error));
     result.errors.push(error?.message || '推送失败');
   }
   return result;
@@ -94,10 +131,10 @@ async function pushIncremental(cfg: GitHubConfig): Promise<SyncResult> {
  * 4. 更新基线
  */
 export function pullAllRemoteFiles(cfg: GitHubConfig): Promise<SyncResult> {
-  return withSyncLock(() => pullAllRemoteFilesUnlocked(cfg), true);
+  return loggedSync(cfg, '覆盖本地', log => pullAllRemoteFilesUnlocked(cfg, log), true);
 }
 
-async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult> {
+async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig, log: Journal): Promise<SyncResult> {
   const client = new GitHubClient(cfg);
   const result: SyncResult = {
     pushed: 0,
@@ -125,8 +162,10 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
         await deleteFile(filePath);
         removeFileBaseline(toLogicalPath(filePath), cfg);
         result.deleted++;
+        log.add('删除本地（覆盖前）', toLogicalPath(filePath));
         console.log(`🗑️ 删除本地文件: ${filePath}`);
       } catch (error: any) {
+        log.add('删除本地失败：' + safeFailure(error), toLogicalPath(filePath));
         result.errors.push(`${filePath} (删除): ${error.message || '删除失败'}`);
         console.error(`删除本地文件失败: ${filePath}`, error);
       }
@@ -166,12 +205,16 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
             });
 
             if (Array.isArray(res.data)) {
+              log.add('远程内容不可读取，未写入本地', remoteFile.localPath, remoteFile.repoPath);
+              result.errors.push(remoteFile.localPath + ': 远程内容不可读取');
               console.warn(`远程路径是目录，不是文件: ${remoteFile.repoPath}`);
               continue;
             }
 
             // 检查 content 字段
             if (!('content' in res.data)) {
+              log.add('远程内容不可读取，未写入本地', remoteFile.localPath, remoteFile.repoPath);
+              result.errors.push(remoteFile.localPath + ': 远程内容不可读取');
               console.warn(`远程文件没有 content 字段: ${remoteFile.repoPath}`, res.data);
               continue;
             }
@@ -179,6 +222,8 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
             // 即使 content 为空字符串，也继续处理（空文件也是有效文件）
             const rawContent = res.data.content;
             if (rawContent === null || rawContent === undefined) {
+              log.add('远程内容不可读取，未写入本地', remoteFile.localPath, remoteFile.repoPath);
+              result.errors.push(remoteFile.localPath + ': 远程内容不可读取');
               console.warn(`远程文件 content 为 null/undefined: ${remoteFile.repoPath}`);
               continue;
             }
@@ -195,6 +240,7 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
                 }
                 content = new TextDecoder('utf-8').decode(bytes);
               } catch (decodeError) {
+                log.add('文件解码失败', remoteFile.localPath, remoteFile.repoPath);
                 console.error(`解码 base64 内容失败: ${remoteFile.repoPath}`, decodeError);
                 result.errors.push(`${remoteFile.localPath}: 解码文件内容失败`);
                 continue;
@@ -208,6 +254,7 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
             };
             console.log(`✅ 使用 repoPath 成功获取: ${remoteFile.localPath} (repoPath: ${remoteFile.repoPath}, 内容长度: ${content.length})`);
           } catch (error: any) {
+            log.add(safeFailure(error), remoteFile.localPath, remoteFile.repoPath);
             result.errors.push(`${remoteFile.localPath}: ${error.message || '无法获取远程文件内容'}`);
             console.error(`无法获取远程文件内容: ${remoteFile.localPath} (repoPath: ${remoteFile.repoPath})`, error);
             continue;
@@ -226,8 +273,10 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
         updateFileBaseline(remoteFile.localPath, localSha, cfg);
         
         result.pulled++;
+        log.add('写入本地', remoteFile.localPath, remoteFile.repoPath);
         console.log(`⬇️ 拉取文件: ${remoteFile.localPath}`);
       } catch (error: any) {
+        log.add(safeFailure(error), remoteFile.localPath, remoteFile.repoPath);
         result.errors.push(`${remoteFile.localPath}: ${error.message || '拉取失败'}`);
         console.error(`拉取文件失败: ${remoteFile.localPath}`, error);
       }
@@ -235,6 +284,7 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
 
     console.log(`✅ 覆盖本地完成: 拉取 ${result.pulled} 个，删除 ${result.deleted} 个`);
   } catch (error: any) {
+    log.add(safeFailure(error));
     result.errors.push(`覆盖本地失败: ${error.message || '未知错误'}`);
     console.error('覆盖本地失败:', error);
   }
@@ -250,10 +300,10 @@ async function pullAllRemoteFilesUnlocked(cfg: GitHubConfig): Promise<SyncResult
  * 4. 更新基线
  */
 export function pushToRemote(cfg: GitHubConfig): Promise<SyncResult> {
-  return withSyncLock(() => pushToRemoteUnlocked(cfg));
+  return loggedSync(cfg, '覆盖远程', log => pushToRemoteUnlocked(cfg, log));
 }
 
-async function pushToRemoteUnlocked(cfg: GitHubConfig): Promise<SyncResult> {
+async function pushToRemoteUnlocked(cfg: GitHubConfig, log: Journal): Promise<SyncResult> {
   const client = new GitHubClient(cfg);
   const result: SyncResult = {
     pushed: 0,
@@ -305,8 +355,10 @@ async function pushToRemoteUnlocked(cfg: GitHubConfig): Promise<SyncResult> {
         }
         removeFileBaseline(localPath, cfg);
         result.deleted++;
+        log.add('删除远程（覆盖前）', localPath, remoteFile.repoPath);
         console.log(`🗑️ 删除远程文件: ${remoteFile.repoPath}`);
       } catch (error: any) {
+        log.add('删除远程失败：' + safeFailure(error), undefined, remoteFile.repoPath);
         result.errors.push(`${remoteFile.repoPath} (删除): ${error.message || '删除失败'}`);
         console.error(`删除远程文件失败: ${remoteFile.repoPath}`, error);
       }
@@ -324,6 +376,9 @@ async function pushToRemoteUnlocked(cfg: GitHubConfig): Promise<SyncResult> {
         const content = await readTextFile(entry.path);
         if (content !== null) {
           localFiles.push({ path: entry.path, content });
+        } else {
+          log.add('无法读取本地文件，未推送', toLogicalPath(entry.path));
+          result.errors.push(toLogicalPath(entry.path) + ': 无法读取本地文件');
         }
       }
     }
@@ -372,8 +427,10 @@ async function pushToRemoteUnlocked(cfg: GitHubConfig): Promise<SyncResult> {
         updateFileBaseline(toLogicalPath(localFile.path), localSha, cfg);
         
         result.pushed++;
+        log.add('写入远程', toLogicalPath(localFile.path), remoteFilePath(cfg, toLogicalPath(localFile.path)));
         console.log(`⬆️ 推送文件: ${localFile.path}`);
       } catch (error: any) {
+        log.add(safeFailure(error), toLogicalPath(localFile.path), remoteFilePath(cfg, toLogicalPath(localFile.path)));
         result.errors.push(`${localFile.path}: ${error.message || '推送失败'}`);
         console.error(`推送文件失败: ${localFile.path}`, error);
       }
@@ -381,6 +438,7 @@ async function pushToRemoteUnlocked(cfg: GitHubConfig): Promise<SyncResult> {
 
     console.log(`✅ 覆盖远程完成: 推送 ${result.pushed} 个，删除 ${result.deleted} 个`);
   } catch (error: any) {
+    log.add(safeFailure(error));
     result.errors.push(`覆盖远程失败: ${error.message || '未知错误'}`);
     console.error('覆盖远程失败:', error);
   }

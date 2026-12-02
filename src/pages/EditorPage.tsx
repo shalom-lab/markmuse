@@ -1,3 +1,4 @@
+import { journalLocal } from '../sync/journal';
 import { DraftSession } from '../storage/draftSession';
 import { registerSyncPreparation } from '../sync/syncCoordinator';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
@@ -11,6 +12,7 @@ import { IS_NAMED_INSTANCE } from '../storage/syncStorageKeys';
 import { showToast } from '../utils/toast';
 import { saveFileContent, getFileContent } from '../storage/fileTreeService';
 
+const ActivityJournal = lazy(() => import('../components/ActivityJournal'));
 const ThemeComparePanel = lazy(() => import('../components/ThemeComparePanel'));
 
 export default function EditorPage() {
@@ -20,6 +22,7 @@ export default function EditorPage() {
   const [isPreviewVisible, setIsPreviewVisible] = useState(true);
   const [isCssVisible, setIsCssVisible] = useState(true);
   const [isSettingsVisible, setIsSettingsVisible] = useState(false);
+  const [isJournalVisible, setIsJournalVisible] = useState(false);
   const [isCompareVisible, setIsCompareVisible] = useState(false);
   const [compareThemeIds, setCompareThemeIds] = useState<string[] | null>(null);
   const [isThemeManageVisible, setIsThemeManageVisible] = useState(false);
@@ -96,7 +99,8 @@ export default function EditorPage() {
     }
     
     try {
-      await flushDraft();
+      if (draft.current.dirty) await journalLocal('手动保存', currentFilePath, flushDraft);
+      else await flushDraft();
       showToast('文件保存成功', { type: 'success' });
     } catch (error) {
       console.error('保存文件失败:', error);
@@ -111,7 +115,7 @@ export default function EditorPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
-        if (!isCompareVisible) handleManualSave();
+        if (!isCompareVisible && !isJournalVisible) handleManualSave();
       }
     };
 
@@ -119,7 +123,7 @@ export default function EditorPage() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [autoSave, currentFilePath, content, isCompareVisible]);
+  }, [autoSave, currentFilePath, content, isCompareVisible, isJournalVisible]);
 
   const handleContentChange = (newContent: string) => {
     if (transitioning.current) return;
@@ -167,6 +171,8 @@ export default function EditorPage() {
 
   // 处理打开帮助文档
   const handleOpenHelp = async () => {
+    setIsJournalVisible(false);
+    setIsCompareVisible(false);
     try {
       const { createFile, getFileContent } = await import('../storage/fileTreeService');
       
@@ -444,7 +450,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
       try {
         isSyncingRef.current = true;
         const { syncAllMarkdownFiles } = await import('../sync/syncEngine');
-        const result = await syncAllMarkdownFiles(config);
+        const result = await syncAllMarkdownFiles(config, 'auto');
         if (result.errors.length) showToast(result.errors[0], { type: 'warning' });
         console.log('定期自动增量推送完成');
       } catch (error) {
@@ -519,9 +525,12 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
         isMarkdownVisible={isMarkdownVisible}
         isPreviewVisible={isPreviewVisible}
         isCssVisible={isCssVisible}
-        isSettingsVisible={!isCompareVisible && isSettingsVisible}
-        isCompareVisible={isCompareVisible}
+        isSettingsVisible={!isCompareVisible && !isJournalVisible && isSettingsVisible}
+        isJournalVisible={isJournalVisible}
+        onJournalToggle={() => setIsJournalVisible(!isJournalVisible)}
+        isCompareVisible={!isJournalVisible && isCompareVisible}
         onCompareToggle={() => {
+          setIsJournalVisible(false);
           if (!isCompareVisible && (isSettingsVisible || isThemeManageVisible)) {
             setIsSettingsVisible(false);
             setIsThemeManageVisible(false);
@@ -529,12 +538,13 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
             setIsPreviewVisible(true);
             setIsCssVisible(true);
           }
-          setIsCompareVisible(!isCompareVisible);
+          setIsCompareVisible(isJournalVisible || !isCompareVisible);
         }}
         onMarkdownToggle={setIsMarkdownVisible}
         onPreviewToggle={setIsPreviewVisible}
         onCssToggle={setIsCssVisible}
         onSettingsToggle={(visible) => {
+          setIsJournalVisible(false);
           setIsCompareVisible(false);
           if (visible) {
             // 打开设置页面，关闭主题管理和其他视图
@@ -553,6 +563,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
         }}
         onFormatAction={handleFormatAction}
         onOpenThemeManage={() => {
+          setIsJournalVisible(false);
           setIsCompareVisible(false);
           setIsThemeManageVisible(true);
           // 如果打开了主题管理，隐藏其他视图
@@ -566,7 +577,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
       <div className="flex-1 flex min-h-0">
         <div 
           className={`border-r border-gray-200 transition-all duration-300 ease-in-out flex flex-col overflow-hidden ${
-            isSidebarCollapsed ? 'w-12' : isCompareVisible ? 'w-24 min-[480px]:w-40 md:w-64' : 'w-64'
+            isSidebarCollapsed ? 'w-12' : isJournalVisible ? 'hidden md:flex md:w-64' : isCompareVisible ? 'w-24 min-[480px]:w-40 md:w-64' : 'w-64'
           }`}
           style={{
             transitionProperty: 'width',
@@ -584,14 +595,19 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
           />
         </div>
         <div className="flex-1 min-w-0">
-          {isCompareVisible && (
+          {isJournalVisible && (
+            <Suspense fallback={<p role="status" className="p-5 text-sm text-slate-500">正在加载日志…</p>}>
+              <ActivityJournal />
+            </Suspense>
+          )}
+          {!isJournalVisible && isCompareVisible && (
             <Suspense fallback={<p role="status" className="p-5 text-sm text-slate-500">正在加载主题比对…</p>}>
               <ThemeComparePanel filePath={currentFilePath} content={content}
                 selectedIds={compareThemeIds} onSelectionChange={setCompareThemeIds} />
             </Suspense>
           )}
           {/* Keep the current editor mounted so returning from comparison does not lose unsaved style edits. */}
-          <div hidden={isCompareVisible} className="h-full">
+          <div hidden={isCompareVisible || isJournalVisible} className="h-full">
             {isThemeManageVisible ? (
               <ThemeManagePanel
                 onClose={() => {

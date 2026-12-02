@@ -1,3 +1,4 @@
+import { journalLocal } from '../sync/journal';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { createPreviewRenderer } from '../utils/preview';
 import { sanitizePreview } from '../utils/sanitizePreview';
@@ -581,7 +582,7 @@ export default function MarkdownEditor({
       }
       
       try {
-        const newTheme = await createTheme(trimmedId, trimmedName, customCss);
+        const newTheme = await journalLocal('新建主题', `.themes/${trimmedId}.css`, () => createTheme(trimmedId, trimmedName, customCss));
         setShowSaveModal(false);
         setNewThemeId('');
         setNewThemeName('');
@@ -602,7 +603,7 @@ export default function MarkdownEditor({
       }
       
       try {
-        await updateTheme(currentThemeId, { css: customCss });
+        await journalLocal('更新主题', `.themes/${currentThemeId}.css`, () => updateTheme(currentThemeId, { css: customCss }));
         setShowSaveModal(false);
         setSaveMode('update');
         showToast('主题已更新', { type: 'success' });
@@ -631,7 +632,7 @@ export default function MarkdownEditor({
       confirmText: '删除',
       onConfirm: async () => {
         try {
-          await deleteTheme(currentThemeId);
+          await journalLocal('删除主题', `.themes/${currentThemeId}.css`, () => deleteTheme(currentThemeId));
           setDialog({ isOpen: false, title: '', message: '' });
           showToast('主题已删除', { type: 'success' });
           setShowThemeMenu(false);

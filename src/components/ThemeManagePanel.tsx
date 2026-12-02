@@ -1,3 +1,4 @@
+import { journalLocal } from '../sync/journal';
 import { useState, useEffect } from 'react';
 import { listThemes, deleteTheme } from '../storage/themeStorage';
 import type { StoredTheme } from '../types/type';
@@ -63,7 +64,7 @@ export default function ThemeManagePanel({ onClose }: Props) {
       onConfirm: async () => {
         setDeletingId(theme.id);
         try {
-          await deleteTheme(theme.id);
+          await journalLocal('删除主题', `.themes/${theme.id}.css`, () => deleteTheme(theme.id));
           
           // 如果删除的是当前主题，切换到默认主题
           if (currentTheme.id === theme.id || currentTheme.name === theme.name) {

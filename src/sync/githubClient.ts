@@ -144,9 +144,12 @@ export class GitHubClient {
    * 列出远程 .markmuse 目录下的所有文件
    * 返回格式：{ repoPath: 远程完整路径, sha: 文件 SHA, localPath: 本地逻辑路径 }
    */
-  async listMarkMuseFiles(): Promise<Array<{ repoPath: string; sha: string; localPath: string }>> {
+  async listMarkMuseFiles(strict = false): Promise<Array<{ repoPath: string; sha: string; localPath: string }>> {
     const base = this.cfg.basePath ? `${this.cfg.basePath}/` : '';
     const markMusePath = `${base}.markmuse`;
+    const ref = strict
+      ? (await this.octokit.repos.getBranch({ owner: this.cfg.owner, repo: this.cfg.repo, branch: this.cfg.branch })).data.commit.sha
+      : this.cfg.branch;
     const result: Array<{ repoPath: string; sha: string; localPath: string }> = [];
 
     async function walkDir(
@@ -166,6 +169,7 @@ export class GitHubClient {
         });
 
         if (Array.isArray(res.data)) {
+          if (strict && res.data.length >= 1000) throw new Error("目录太大，无法完整比较");
           // 目录
           for (const item of res.data) {
             if (item.type === 'file') {
@@ -192,15 +196,17 @@ export class GitHubClient {
               await walkDir(octokit, owner, repo, branch, item.path, basePath);
             }
           }
+        } else if (strict) {
+          throw new Error('远程同步路径不是目录');
         }
       } catch (e: any) {
-        if (e.status !== 404) {
+        if (e.status !== 404 || (strict && dirPath !== markMusePath)) {
           throw e;
         }
       }
     }
 
-    await walkDir(this.octokit, this.cfg.owner, this.cfg.repo, this.cfg.branch, markMusePath, base);
+    await walkDir(this.octokit, this.cfg.owner, this.cfg.repo, ref, markMusePath, base);
     return result;
   }
 }

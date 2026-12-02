@@ -15,6 +15,8 @@ interface Props {
   isCssVisible: boolean;
   isSettingsVisible: boolean;
   isCompareVisible: boolean;
+  isJournalVisible: boolean;
+  onJournalToggle: () => void;
   onCompareToggle: () => void;
   onMarkdownToggle: (visible: boolean) => void;
   onPreviewToggle: (visible: boolean) => void;
@@ -31,6 +33,8 @@ export default function Toolbar({
   isCssVisible,
   isSettingsVisible,
   isCompareVisible,
+  isJournalVisible,
+  onJournalToggle,
   onCompareToggle,
   onMarkdownToggle,
   onPreviewToggle,
@@ -142,7 +146,7 @@ export default function Toolbar({
           <div className="relative" ref={formatMenuRef}>
             <button
               onClick={() => setIsFormatMenuOpen(!isFormatMenuOpen)}
-              disabled={isCompareVisible}
+              disabled={isCompareVisible || isJournalVisible}
               className="flex items-center gap-1 rounded px-2 py-1 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               格式
@@ -186,7 +190,7 @@ export default function Toolbar({
           <div className="relative" ref={menuRef}>
             <button
               onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
-              disabled={isCompareVisible}
+              disabled={isCompareVisible || isJournalVisible}
               className="flex items-center gap-1 rounded px-2 py-1 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               主题
@@ -276,7 +280,7 @@ export default function Toolbar({
           <div className="relative" ref={viewMenuRef}>
             <button
               onClick={() => setIsViewMenuOpen(!isViewMenuOpen)}
-              disabled={isCompareVisible}
+              disabled={isCompareVisible || isJournalVisible}
               className="flex items-center gap-1 rounded px-2 py-1 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               视图
@@ -341,6 +345,14 @@ export default function Toolbar({
             className={`rounded px-2 py-1 hover:bg-gray-100 ${isCompareVisible ? 'bg-blue-50 text-blue-600' : ''}`}
           >
             比对
+          </button>
+          <button
+            type="button"
+            aria-pressed={isJournalVisible}
+            onClick={onJournalToggle}
+            className={`rounded px-2 py-1 hover:bg-gray-100 ${isJournalVisible ? 'bg-blue-50 text-blue-600' : ''}`}
+          >
+            日志
           </button>
           <span aria-hidden="true" className="hidden h-4 w-px bg-slate-200 sm:block" />
           <button 

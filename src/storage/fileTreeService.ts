@@ -1,3 +1,4 @@
+import { journalLocal, safeFailure, startJournal } from '../sync/journal';
 // 基于 OPFS 的文件树服务
 
 import { listAllEntries, readTextFile, writeTextFile, deleteFile, createDirectory, deleteDirectory, renameEntry, moveFileEntry } from './opfsFs';
@@ -119,7 +120,7 @@ export async function createFile(fullPath: string): Promise<string> {
   }
   
   // 创建空文件
-  await writeTextFile(physicalPath, '');
+  await journalLocal('新建文件', fullPath, () => writeTextFile(physicalPath, ''));
   
   return fullPath;
 }
@@ -156,7 +157,7 @@ export async function createFolder(fullPath: string): Promise<string> {
   }
   
   // 创建新目录
-  await createDirectory(physicalPath);
+  await journalLocal('新建文件夹', fullPath, () => createDirectory(physicalPath));
   
   return fullPath;
 }
@@ -164,13 +165,13 @@ export async function createFolder(fullPath: string): Promise<string> {
 // 删除文件（接收逻辑路径）
 export async function removeFile(logicalPath: string): Promise<void> {
   const physicalPath = toPhysicalPath(logicalPath);
-  await deleteFile(physicalPath);
+  await journalLocal('删除文件', logicalPath, () => deleteFile(physicalPath));
 }
 
 // 删除文件夹（递归，接收逻辑路径）
 export async function removeFolder(logicalPath: string): Promise<void> {
   const physicalPath = toPhysicalPath(logicalPath);
-  await deleteDirectory(physicalPath);
+  await journalLocal('删除文件夹', logicalPath, () => deleteDirectory(physicalPath));
 }
 
 // 重命名文件或文件夹（接收逻辑路径）
@@ -182,7 +183,7 @@ export async function renameFileOrFolder(oldLogicalPath: string, newName: string
   const oldPhysicalPath = toPhysicalPath(oldLogicalPath);
   const newPhysicalPath = toPhysicalPath(newLogicalPath);
   
-  await renameEntry(oldPhysicalPath, newPhysicalPath);
+  await journalLocal('重命名', oldLogicalPath, () => renameEntry(oldPhysicalPath, newPhysicalPath), newLogicalPath);
   
   return newLogicalPath;
 }
@@ -192,13 +193,19 @@ export async function moveFileToFolder(oldLogicalPath: string, destination: stri
   const fileName = oldLogicalPath.split('/').pop();
   if (!fileName || !/\.md$/i.test(fileName)) throw new Error('目前只支持移动 Markdown 文件');
   const nextPath = destination === null ? fileName : `${destination}/${fileName}`;
-  await moveFileEntry(`${FILES_DIR}/${oldLogicalPath}`, `${FILES_DIR}/${nextPath}`);
+  await journalLocal('移动文件', oldLogicalPath, () => moveFileEntry(`${FILES_DIR}/${oldLogicalPath}`, `${FILES_DIR}/${nextPath}`), nextPath);
   return nextPath;
 }
 
 // 清空所有文件（只清空 files/ 目录）
 export async function clearAllFiles(): Promise<void> {
-  const entries = await listAllEntries();
+  const log = startJournal('清空本地文稿');
+  const entries = await listAllEntries().catch(error => {
+    log.add(safeFailure(error));
+    log.finish('失败', '无法读取本地文件列表，未访问 GitHub');
+    throw error;
+  });
+  let removed = 0, failed = 0;
   
   // 找出所有 files/ 目录下的文件和目录
   const filesToDelete = entries.filter(e => {
@@ -220,8 +227,12 @@ export async function clearAllFiles(): Promise<void> {
         await deleteDirectory(entry.path);
       } else {
         await deleteFile(entry.path);
+        removed++;
+        log.add('删除本地文稿', toLogicalPath(entry.path));
       }
     } catch (error) {
+      failed++;
+      log.add('删除失败：' + safeFailure(error), toLogicalPath(entry.path));
       console.error(`删除失败: ${entry.path}`, error);
     }
   }
@@ -232,5 +243,6 @@ export async function clearAllFiles(): Promise<void> {
   } catch (error) {
     // 忽略错误，可能目录不存在或不为空
   }
+  log.finish(failed ? (removed ? '部分完成' : '失败') : '完成', `删除本地文稿 ${removed} 个${failed ? ` · 删除失败 ${failed} 项` : ''} · 未访问 GitHub`);
 }
 

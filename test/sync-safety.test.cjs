@@ -182,6 +182,7 @@ function setup({ local = 'new', remote = 'old', baseline, failWrite = false } = 
   if (baseline) baselines.updateFileBaseline('note.md', baseline, cfg);
   const coordinator = load('src/sync/syncCoordinator.ts');
   const engine = load('src/sync/syncEngine.ts', {
+    './journal': { startJournal: () => ({ add() {}, finish() {} }), safeFailure: () => 'error', remoteFilePath: (_, p) => p },
     './syncCoordinator': coordinator,
     '../storage/syncBaseline': baselines,
     '../storage/opfsFs': {
@@ -189,7 +190,7 @@ function setup({ local = 'new', remote = 'old', baseline, failWrite = false } = 
       readTextFile: async () => local,
     },
     './githubClient': { GitHubClient: class {
-      async listMarkMuseFiles() { return remote ? [{ localPath: 'note.md', sha: remote }] : []; }
+      async listMarkMuseFiles() { return remote ? [{ localPath: 'note.md', repoPath: '.markmuse/files/note.md', sha: remote }] : []; }
       async putFile(...args) {
         writes.push(args);
         if (failWrite) throw Object.assign(new Error('sha changed'), { status: 422 });
@@ -342,6 +343,7 @@ function editorHarness() {
       },
       useEffect() {},
     },
+    '../sync/journal': { journalLocal: async (_, __, run) => run() },
     '../storage/draftSession': load('src/storage/draftSession.ts'),
     '../sync/syncCoordinator': { registerSyncPreparation() {} },
     '../services/settingsStorage': {},
@@ -481,6 +483,7 @@ test('move a Markdown file into a nested folder and back to root without overwri
   const constants = { FILES_DIR: 'files', THEMES_DIR: '.themes' };
   const utils = load('src/storage/pathUtils.ts', { '../types/type': constants });
   const service = load('src/storage/fileTreeService.ts', {
+    '../sync/journal': { journalLocal: async (_, __, run) => run() },
     './opfsFs': opfs, './pathUtils': utils, '../types/type': constants,
   });
   await opfs.writeTextFile('files/稿件.md', 'latest text');
@@ -536,4 +539,55 @@ test('moving an open document sends pending edits to the destination and updates
   assert.equal(component('MarkdownEditor').currentFilePath, 'target/a.md');
   assert.equal(component('MarkdownEditor').content, 'pending edits');
   assert.equal(files.has('folder/a.md'), false);
+});
+
+function journalFor(localStorage, instance) {
+  return load('src/sync/journal.ts', { '../storage/syncStorageKeys': syncKeys(instance) }, { localStorage, DOMException });
+}
+
+test('journal isolates site history, preserves move paths, and keeps credentials out of storage and copies', async () => {
+  const localStorage = storage();
+  const journal = journalFor(localStorage);
+  const other = journalFor(localStorage, 'mark-zh');
+  await journal.journalLocal('移动文件', 'note.md', async () => {}, 'folder/note.md');
+  const log = other.startJournal('手动增量推送', { ...cfg, token: 'secret-example-token' });
+  log.add(other.safeFailure(Object.assign(new Error('secret-example-token'), { status: 403 })));
+  log.finish('失败', '无文件写入');
+  const move = journalFor(localStorage).readJournal();
+  assert.equal(move.length, 1);
+  assert.match(journal.journalText(move[0]), /note.md → folder\/note.md/);
+  assert.equal(other.readJournal().length, 1);
+  assert.match(other.journalText(other.readJournal()[0]), /403/);
+  assert.doesNotMatch(other.journalText(other.readJournal()[0]), /secret-example-token/);
+  assert.doesNotMatch(localStorage.getItem(syncKeys('mark-zh').syncStorageKey('activity-journal:v1')), /secret-example-token/);
+});
+
+test('read-only comparison distinguishes both sides and leaves saved documents and baseline untouched', async () => {
+  const localStorage = storage();
+  const journal = journalFor(localStorage);
+  const baselines = load('src/storage/syncBaseline.ts', { './syncStorageKeys': syncKeys() }, { localStorage });
+  baselines.updateFileBaseline('change.md', 'previous', cfg);
+  const remote = (p, sha) => ({localPath: p, repoPath: '.markmuse/files/' + p, sha});
+  let scanned = false;
+  const checker = load('src/sync/storageComparison.ts', {
+    '../storage/syncBaseline': baselines, './journal': journal,
+    '../storage/pathUtils': { toLogicalPath: p => p.slice(6) },
+    './gitSha': { gitBlobSha1: async text => text },
+    '../storage/opfsFs': {
+      listAllEntries: async () => ['same.md', 'change.md', 'new.md'].map(p => ({ path: 'files/' + p, isDirectory: false })),
+      readTextFile: async path => ({ 'files/same.md': 'same', 'files/change.md': 'edited', 'files/new.md': 'dummy example body' })[path],
+    },
+    './githubClient': { GitHubClient: class { async listMarkMuseFiles(strict) {
+      scanned = strict;
+      return [remote('same.md', 'same'), remote('change.md', 'previous'), remote('old.md', 'old')];
+    } } },
+  });
+  await checker.inspectStorage(cfg);
+  assert.equal(scanned, true);
+  const text = journal.journalText(journal.readJournal()[0]);
+  assert.match(text, /一致 1 · 仅本地 1 · 仅远程 1 · 内容不同 1/);
+  assert.match(text, /本地有变更/);
+  assert.match(text, /\.markmuse\/files\/old.md/);
+  assert.doesNotMatch(text, /dummy example body/);
+  assert.equal(baselines.getFileBaseline('change.md', cfg), 'previous');
 });
