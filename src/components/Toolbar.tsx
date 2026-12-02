@@ -120,7 +120,7 @@ export default function Toolbar({
 
   return (
     <header className="shrink-0 border-b border-gray-200 bg-white">
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-8 gap-y-1 px-3 py-1.5 sm:px-4">
+      <div className="flex min-h-12 flex-wrap items-center gap-x-6 gap-y-1 px-3 py-1.5 sm:px-4 md:grid md:grid-cols-[15rem_minmax(0,1fr)] md:gap-x-0">
         <div className="flex shrink-0 items-center gap-2">
           <Logo />
           <a
@@ -133,7 +133,7 @@ export default function Toolbar({
             MarkMuse
           </a>
         </div>
-        <nav aria-label="工作区菜单" className="ml-auto flex flex-wrap items-center justify-end gap-1 text-sm sm:gap-3">
+        <nav aria-label="工作区菜单" className="flex min-w-0 flex-wrap items-center gap-1 text-sm sm:gap-3">
           {/* <button className="px-2 py-1 hover:bg-gray-100 rounded">
             文件
           </button> */}
