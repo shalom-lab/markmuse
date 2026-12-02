@@ -118,7 +118,7 @@ export default function ThemeComparePanel({ filePath, content, selectedIds, onSe
 
   return (
     <section id="theme-comparison" aria-label="主题比对" className="flex h-full min-h-0 flex-col bg-slate-50">
-      <header className="z-10 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 border-b border-slate-200 bg-white px-3 py-3 sm:px-5">
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 border-b border-slate-200 bg-white px-3 py-3 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
           <h1 className="shrink-0 text-sm font-semibold text-slate-900">主题比对</h1>
           {filePath && <span className="min-w-0 break-all text-xs text-slate-500" title={filePath}>{filePath.split('/').pop()}</span>}
@@ -145,13 +145,13 @@ export default function ThemeComparePanel({ filePath, content, selectedIds, onSe
               </div>
               <span aria-hidden="true" className="w-9 shrink-0 whitespace-nowrap rounded bg-slate-100 px-1 py-0.5 text-center text-xs font-medium tabular-nums text-slate-700">{columnLabel}</span>
             </div>
-            <details ref={themePicker} className="group relative">
+            <details ref={themePicker} className="group min-[480px]:relative">
               <summary className="flex h-8 cursor-pointer list-none items-center gap-2 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-blue-500 [&::-webkit-details-marker]:hidden">
                 <Layers className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
                 选择主题 <span className="min-w-5 rounded bg-slate-100 px-1 text-center text-xs tabular-nums text-slate-600">{shown.length}</span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500 group-open:rotate-180" aria-hidden="true" />
               </summary>
-              <div className="absolute left-0 z-20 mt-2 w-[min(14rem,calc(100vw-8rem))] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg md:left-auto md:right-0">
+              <div className="absolute right-3 top-full z-20 mt-2 w-[min(14rem,calc(100vw-8rem))] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg min-[480px]:right-0">
                 <div aria-hidden="true" className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-xs">
                   <span className="font-medium text-slate-700">预览主题</span>
                   <span className="shrink-0 tabular-nums text-slate-500">已选 {shown.length} 项</span>
