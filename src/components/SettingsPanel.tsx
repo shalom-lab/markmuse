@@ -6,7 +6,7 @@ import { pullAllRemoteFiles, pushToRemote } from '../sync/syncEngine';
 import { Dialog } from './Dialog';
 import { showToast } from '../utils/toast';
 import { useTheme } from '../contexts/ThemeContext';
-import { Download, Upload, Trash2, Loader2 } from 'lucide-react';
+import { Download, ExternalLink, Upload, Trash2, Loader2 } from 'lucide-react';
 import { themes as builtInThemes } from '../themes';
 
 interface Settings {
@@ -17,6 +17,15 @@ interface Settings {
 
 interface Props {
   onSave?: () => void;
+}
+
+function githubRepositoryUrl(value: string): string | null {
+  const [owner, repo, ...rest] = value.trim().split('/');
+  if (
+    rest.length || !/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(owner) ||
+    !repo || !/^[a-z\d_.-]{1,100}$/i.test(repo) || repo === '.' || repo === '..'
+  ) return null;
+  return `https://github.com/${owner}/${repo}`;
 }
 
 export default function SettingsPanel({ onSave }: Props) {
@@ -30,6 +39,7 @@ export default function SettingsPanel({ onSave }: Props) {
   
   // GitHub 配置状态
   const [githubRepo, setGitHubRepo] = useState('');
+  const repositoryUrl = githubRepositoryUrl(githubRepo);
   const [githubToken, setGitHubToken] = useState('');
   const [githubPath, setGitHubPath] = useState('');
   const [githubBranch, setGitHubBranch] = useState('main');
@@ -375,10 +385,24 @@ export default function SettingsPanel({ onSave }: Props) {
             <h3 className="text-lg font-semibold text-gray-800">GitHub 同步配置</h3>
             
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                仓库地址
-              </label>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <label htmlFor="github-sync-repo" className="text-sm font-medium text-gray-700">
+                  仓库地址
+                </label>
+                {repositoryUrl && (
+                  <a
+                    href={repositoryUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="打开 GitHub 仓库（新标签页）"
+                    className="inline-flex items-center gap-1 rounded text-xs font-medium text-gray-500 transition-colors hover:text-blue-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    打开仓库 <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                )}
+              </div>
               <input
+                id="github-sync-repo"
                 type="text"
                 value={githubRepo}
                 onChange={(e) => setGitHubRepo(e.target.value)}
