@@ -12,7 +12,7 @@ import { Dialog } from './Dialog';
 import { showToast } from '../utils/toast';
 import EmojiPicker from './EmojiPicker';
 import { createTheme, updateTheme, deleteTheme, validateThemeId } from '../storage/themeStorage';
-import { Save } from 'lucide-react';
+import { Pencil, Save } from 'lucide-react';
 // 导入 highlight.js 的样式
 import 'highlight.js/styles/github-dark.css';
 // 导入 KaTeX 的样式
@@ -29,6 +29,8 @@ interface Props {
   onFormatAction?: (shortcut: string) => void;
   autoSave?: boolean;
   onSave?: () => void;
+  focusOnOpen?: boolean;
+  onRename?: (name: string) => Promise<void>;
 }
 
 export default function MarkdownEditor({ 
@@ -41,7 +43,9 @@ export default function MarkdownEditor({
   isCssCollapsed,
   onFormatAction: _onFormatAction,
   autoSave = true,
-  onSave
+  onSave,
+  focusOnOpen = false,
+  onRename
 }: Props) {
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -99,10 +103,32 @@ export default function MarkdownEditor({
   }, [customCss, currentTheme.css]);
   
   // 计算文件路径（显示用）
-  const filePath = useMemo(() => {
-    if (!currentFilePath) return '';
-    return currentFilePath;
-  }, [currentFilePath]);
+  const fileName = currentFilePath?.split('/').pop() ?? '';
+  const folderPath = currentFilePath?.slice(0, -(fileName.length + 1)) ?? '';
+  const [title, setTitle] = useState<string | null>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (title !== null && titleInput.current && document.activeElement !== titleInput.current) {
+      titleInput.current.focus();
+      titleInput.current.select();
+    }
+  }, [title]);
+
+  const saveTitle = async () => {
+    const name = title?.trim().replace(/\.md$/i, '');
+    if (!name || name + '.md' === fileName) { setTitle(null); return; }
+    if (name === '.' || name === '..' || /[/\\]/.test(name)) {
+      showToast('文件名不能包含路径分隔符', { type: 'warning' });
+      return;
+    }
+    try {
+      await onRename?.(name);
+      setTitle(null);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '重命名失败，请重试', { type: 'error' });
+    }
+  };
 
   // 更新预览
   const updatePreview = () => {
@@ -727,9 +753,24 @@ export default function MarkdownEditor({
     <div className="h-full flex flex-col overflow-hidden relative">
       {/* 文件路径栏 */}
       {currentFilePath && (
-        <div className="flex-none px-4 py-2 bg-gray-50 border-b border-gray-200 flex items-center text-sm text-gray-600">
-          <span className="text-gray-400 mr-2">📄</span>
-          <span className="font-semibold text-gray-700">{filePath}</span>
+        <div className="flex min-w-0 flex-none items-center gap-2 border-b border-gray-200 bg-gray-50 px-4 py-1.5 text-sm text-gray-600">
+          {folderPath && <span title={folderPath} className="max-w-[40%] shrink truncate text-gray-500">{folderPath} /</span>}
+          {title !== null ? (
+            <form className="flex min-w-0 items-center gap-2" onSubmit={event => { event.preventDefault(); void saveTitle(); }}>
+              <input ref={titleInput} aria-label="文稿名称" value={title} onChange={event => setTitle(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Escape') setTitle(null); }}
+                className="min-w-0 rounded-md border border-gray-300 bg-white px-2 py-1 focus:outline-blue-500" />
+              <span className="text-xs text-gray-500">.md</span>
+              <button type="submit" disabled={readOnly} className="shrink-0 rounded px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50">保存名称</button>
+            </form>
+          ) : (
+            <button type="button" disabled={readOnly || !onRename} title="重命名文稿"
+              onClick={() => setTitle(fileName.replace(/\.md$/i, ''))}
+              className="group flex min-w-0 items-center gap-2 rounded px-1.5 py-1 font-medium text-gray-700 hover:bg-gray-200 focus-visible:outline-blue-500">
+              <span className="truncate">{fileName}</span>
+              <Pencil size={13} aria-hidden="true" className="shrink-0 text-gray-400" />
+            </button>
+          )}
         </div>
       )}
       {/* 编辑器区域 */}
@@ -789,6 +830,7 @@ export default function MarkdownEditor({
             </div>
           </div>
           <textarea
+            autoFocus={focusOnOpen}
             readOnly={readOnly}
             ref={editorRef}
             className="flex-1 min-h-0 p-6 font-mono text-[15px] leading-relaxed resize-none focus:outline-none overflow-auto markdown-editor-scrollbar bg-gray-50"

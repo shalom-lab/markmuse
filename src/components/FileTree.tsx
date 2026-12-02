@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
+import { FileText, Folder, FolderOpen, Plus } from 'lucide-react';
+import FileActions from './FileActions';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
-import { buildFileTree, removeFile, removeFolder, createFile, createFolder, renameFileOrFolder } from '../storage/fileTreeService';
+import { buildFileTree, removeFile, removeFolder, createFolder, renameFileOrFolder } from '../storage/fileTreeService';
 import { getGitHubConfig } from '../services/settingsStorage';
 import { syncAllMarkdownFiles } from '../sync/syncEngine';
 import { showToast } from '../utils/toast';
@@ -10,6 +12,7 @@ import type { FileTreeNode } from '../types/type';
 interface Props {
     currentFilePath?: string | null;
     onSelectFile: (filePath: string) => void;
+    onCreateDraft: (parentPath: string | null) => Promise<void>;
     onMutate: (path: string, operation: () => Promise<string | null>) => Promise<void>;
     isCollapsed?: boolean;
     onToggleCollapse?: () => void;
@@ -66,26 +69,9 @@ const TreeNode: React.FC<TreeNodeProps> = ({
         }
     };
 
-    const handleDoubleClick = async (e: React.MouseEvent) => {
-        e.stopPropagation();
-        setIsEditing(true);
+    const startRename = () => {
         setEditValue(node.type === 'file' ? node.name.replace(/\.md$/, '') : node.name);
-    };
-
-    const handleRenameClick = (e: React.MouseEvent) => {
-        e.stopPropagation();
         setIsEditing(true);
-        setEditValue(node.type === 'file' ? node.name.replace(/\.md$/, '') : node.name);
-    };
-
-    const handleCreateFile = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        onCreate('file', node.path);
-    };
-
-    const handleCreateFolder = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        onCreate('folder', node.path);
     };
 
     useEffect(() => {
@@ -111,7 +97,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
         console.log('计算的新名称:', newName);
         
         // 校验：如果名称没有变化，提示并退出编辑模式
-        const currentName = node.type === 'file' ? node.name.replace(/\.md$/, '') : node.name;
+        const currentName = node.name;
         if (newName === currentName) {
             console.log('名称未变化，提示并退出编辑模式');
             showToast('名称未变化，未执行任何操作', { type: 'info' });
@@ -149,27 +135,18 @@ const TreeNode: React.FC<TreeNodeProps> = ({
         }
     };
 
-    const handleDelete = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        onDelete(node.path, node.type, node.name);
-    };
-
     return (
         <div>
             <div
                 className={`group flex items-center px-2 py-1 hover:bg-gray-100 cursor-pointer rounded ${isActive ? 'bg-blue-50' : ''}`}
                 style={{ paddingLeft: `${level * 20 + 8}px` }}
                 onClick={handleClick}
-                onDoubleClick={handleDoubleClick}
+                onDoubleClick={event => { event.stopPropagation(); startRename(); }}
             >
-                {node.type === 'folder' && (
-                    <span className="mr-1 text-sm">
-                        {isExpanded ? '📂' : '📁'}
-                    </span>
-                )}
-                {node.type === 'file' && (
-                    <span className="mr-1 text-sm">📄</span>
-                )}
+                {node.type === 'folder'
+                    ? (isExpanded ? <FolderOpen size={15} aria-hidden="true" className="mr-1.5 shrink-0 text-gray-500" />
+                        : <Folder size={15} aria-hidden="true" className="mr-1.5 shrink-0 text-gray-500" />)
+                    : <FileText size={15} aria-hidden="true" className="mr-1.5 shrink-0 text-gray-400" />}
                 {isEditing ? (
                     <div className="flex-1 flex items-center gap-1 min-w-0">
                         <input
@@ -203,45 +180,22 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                         </button>
                     </div>
                 ) : (
-                    <span className="flex-1 text-sm truncate">{node.name}</span>
+                    <span title={node.name} className="flex-1 min-w-0 text-sm truncate">{node.name}</span>
                 )}
                 
-                {/* 操作按钮 - 悬停时显示 */}
                 {!isEditing && (
-                    <div className="opacity-0 group-hover:opacity-100 flex items-center space-x-1 ml-2">
-                        {node.type === 'folder' && (
-                            <>
-                                <button
-                                    onClick={handleCreateFile}
-                                    className="p-1 hover:bg-gray-200 rounded text-xs"
-                                    title="新建文件"
-                                >
-                                    📄
-                                </button>
-                                <button
-                                    onClick={handleCreateFolder}
-                                    className="p-1 hover:bg-gray-200 rounded text-xs"
-                                    title="新建文件夹"
-                                >
-                                    📁
-                                </button>
-                            </>
-                        )}
-                        <button
-                            onClick={handleRenameClick}
-                            className="p-1 hover:bg-gray-200 rounded text-xs"
-                            title="重命名"
-                        >
-                            ✏️
-                        </button>
-                        <button
-                            onClick={handleDelete}
-                            className="p-1 hover:bg-red-100 rounded text-red-500 text-xs"
-                            title="删除"
-                        >
-                            🗑️
-                        </button>
-                    </div>
+                    <FileActions
+                        label={`${node.name}的操作`}
+                        className="ml-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                        actions={[
+                            ...(node.type === 'folder' ? [
+                                { title: '新建文稿', run: () => onCreate('file', node.path) },
+                                { title: '新建文件夹', run: () => onCreate('folder', node.path) },
+                            ] : []),
+                            { title: '重命名', run: startRename },
+                            { title: '删除', run: () => onDelete(node.path, node.type, node.name), danger: true },
+                        ]}
+                    />
                 )}
             </div>
             {node.type === 'folder' && isExpanded && (
@@ -318,7 +272,7 @@ interface CreatingNode {
     tempId: string;
 }
 
-export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCollapsed = false, onToggleCollapse }: Props) {
+export default function FileTree({ currentFilePath, onSelectFile, onCreateDraft, onMutate, isCollapsed = false, onToggleCollapse }: Props) {
     const [fileTree, setFileTree] = useState<FileTreeNode[]>([]);
     const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
     const [creatingNode, setCreatingNode] = useState<CreatingNode | null>(null);
@@ -414,6 +368,11 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
             });
         }
         
+        if (type === 'file') {
+            void onCreateDraft(parentPath);
+            return;
+        }
+
         setCreatingNode({
             type,
             parentPath,
@@ -437,27 +396,11 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
 
         try {
             const name = creatingName.trim();
-            if (creatingNode.type === 'file') {
-                // 构建完整逻辑路径
-                const fileName = name.replace(/\.md$/, '');
-                const fullPath = creatingNode.parentPath 
-                    ? `${creatingNode.parentPath}/${fileName}.md`
-                    : `${fileName}.md`;
-                const newPath = await createFile(fullPath);
-                await loadFileTree();
-                setCreatingNode(null);
-                setCreatingName('');
-                onSelectFile(newPath);
-            } else {
-                // 构建完整逻辑路径
-                const fullPath = creatingNode.parentPath 
-                    ? `${creatingNode.parentPath}/${name}`
-                    : name;
-                await createFolder(fullPath);
-                await loadFileTree();
-                setCreatingNode(null);
-                setCreatingName('');
-            }
+            const path = creatingNode.parentPath ? `${creatingNode.parentPath}/${name}` : name;
+            await createFolder(path);
+            await loadFileTree();
+            setCreatingNode(null);
+            setCreatingName('');
         } catch (error: any) {
             console.error('创建失败:', error);
             const errorMsg = error.message?.includes('已存在') 
@@ -566,24 +509,19 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
     return (
         <div className="h-full flex flex-col relative overflow-hidden">
             {/* 工具栏 - 始终显示 */}
-            <div className="flex-none flex items-center justify-end px-2 py-2 border-b sticky top-0 bg-white z-10">
+            <div className="flex-none flex items-center justify-between gap-2 px-3 py-2 border-b sticky top-0 bg-white z-10">
+                {!isCollapsed && <span className="text-xs font-semibold tracking-wide text-gray-700">文件</span>}
                 <div className="flex items-center space-x-1">
                     {!isCollapsed && (
                         <>
-                            <button
-                                onClick={() => handleStartCreate('file', null)}
-                                className="p-1 hover:bg-gray-100 rounded text-gray-600 transition-colors"
-                                title="新建文件"
-                            >
-                                <span className="text-sm">📄</span>
+                            <button type="button" onClick={() => handleStartCreate('file', null)}
+                                className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                                aria-label="新建文稿">
+                                <Plus size={15} aria-hidden="true" /> 新建
                             </button>
-                            <button
-                                onClick={() => handleStartCreate('folder', null)}
-                                className="p-1 hover:bg-gray-100 rounded text-gray-600 transition-colors"
-                                title="新建文件夹"
-                            >
-                                <span className="text-sm">📁</span>
-                            </button>
+                            <FileActions label="文件操作" actions={[
+                                { title: '新建文件夹', run: () => handleStartCreate('folder', null) },
+                            ]} />
                         </>
                     )}
                     {onToggleCollapse && (
@@ -611,7 +549,7 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                         <div className="min-w-[240px]">
                             {fileTree.length === 0 && !creatingNode ? (
                                 <div className="text-center text-gray-400 text-sm py-8">
-                                    暂无文件，点击上方按钮创建
+                                    还没有文稿
                                 </div>
                             ) : (
                                 <>

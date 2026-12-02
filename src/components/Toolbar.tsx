@@ -246,6 +246,13 @@ export default function Toolbar({
                 {/* 分割线 */}
                 <div className="border-t border-gray-200 my-1"></div>
                 
+                <button
+                  type="button"
+                  onClick={() => { setIsThemeMenuOpen(false); onCssToggle(true); }}
+                  className="w-full px-4 py-2 text-left text-sm text-gray-600 hover:bg-gray-100"
+                >
+                  编辑样式
+                </button>
                 {/* 主题管理 */}
                 <button
                   onClick={() => {
