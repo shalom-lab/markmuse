@@ -1,14 +1,15 @@
 import type { GitHubConfig } from '../types/type';
+import { syncStorageKey } from './syncStorageKeys';
 
 // 同步基线存储：记录上次成功同步时每个文件的 SHA
 // 用于判断文件是否被修改，以及处理冲突
 
 function baselineKey(cfg?: GitHubConfig): string {
   // Do not trust legacy unscoped baselines for a configured repository.
-  return cfg ? 'markmuse-sync-baseline:v2:' + JSON.stringify([
+  return cfg ? syncStorageKey('sync-baseline:v2:') + JSON.stringify([
     cfg.owner.toLowerCase(), cfg.repo.toLowerCase(), cfg.branch,
     (cfg.basePath || '').replace(/^\/+|\/+$/g, '')
-  ]) : 'markmuse-sync-baseline';
+  ]) : syncStorageKey('sync-baseline');
 }
 
 export interface SyncBaseline {

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { getSettings, saveSettings, getGitHubConfig, saveGitHubConfig, verifyGitHubAccess } from '../services/settingsStorage';
+import { DEFAULT_AUTO_SYNC_INTERVAL } from '../storage/syncStorageKeys';
 import { clearAllFiles } from '../storage/fileTreeService';
 import { pullAllRemoteFiles, pushToRemote } from '../sync/syncEngine';
 import { Dialog } from './Dialog';
@@ -23,7 +24,7 @@ export default function SettingsPanel({ onSave }: Props) {
   
   const [settings, setSettings] = useState<Settings>({
     autoSave: true,
-    autoSyncInterval: 30,
+    autoSyncInterval: DEFAULT_AUTO_SYNC_INTERVAL,
   });
   const [savedSettings, setSavedSettings] = useState<Settings | null>(null);
   

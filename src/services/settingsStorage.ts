@@ -5,6 +5,7 @@
 
 import type { GitHubConfig } from '../types/type';
 import { Octokit } from '@octokit/rest';
+import { DEFAULT_AUTO_SYNC_INTERVAL, IS_NAMED_INSTANCE, syncStorageKey } from '../storage/syncStorageKeys';
 
 interface Settings {
   autoSave?: boolean;
@@ -13,11 +14,11 @@ interface Settings {
 }
 
 // localStorage 键名
-const SETTINGS_KEY = 'markmuse-settings';
-const REPO_KEY = 'markmuse-repo';
-const TOKEN_KEY = 'markmuse-token';
-const PATH_KEY = 'markmuse-path';
-const BRANCH_KEY = 'markmuse-branch';
+const SETTINGS_KEY = syncStorageKey('settings');
+const REPO_KEY = syncStorageKey('repo');
+const TOKEN_KEY = syncStorageKey('token');
+const PATH_KEY = syncStorageKey('path');
+const BRANCH_KEY = syncStorageKey('branch');
 const DEFAULT_THEME_KEY = 'markmuse-default-theme'; // localStorage 降级存储
 
 /**
@@ -29,7 +30,7 @@ export async function getSettings(): Promise<Settings> {
     const settingsStr = localStorage.getItem(SETTINGS_KEY);
     const settings: Settings = settingsStr ? JSON.parse(settingsStr) : {
       autoSave: true,
-      autoSyncInterval: 30,
+      autoSyncInterval: DEFAULT_AUTO_SYNC_INTERVAL,
     };
 
     // 从 localStorage 获取 defaultTheme
@@ -47,7 +48,7 @@ export async function getSettings(): Promise<Settings> {
     console.error('获取设置失败:', error);
     return {
       autoSave: true,
-      autoSyncInterval: 30,
+      autoSyncInterval: DEFAULT_AUTO_SYNC_INTERVAL,
     };
   }
 }
@@ -90,7 +91,8 @@ export async function clearSettings(): Promise<void> {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(PATH_KEY);
   localStorage.removeItem(BRANCH_KEY);
-  localStorage.removeItem(DEFAULT_THEME_KEY);
+  // Named builds still share theme assets and their legacy preference.
+  if (!IS_NAMED_INSTANCE) localStorage.removeItem(DEFAULT_THEME_KEY);
 }
 
 /**

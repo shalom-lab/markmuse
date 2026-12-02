@@ -8,12 +8,13 @@ const ts = require('../node_modules/typescript');
 // Load the actual TypeScript with isolated storage/network adapters; no GitHub writes.
 function load(file, mocks = {}, globals = {}) {
   const exports = {};
-  const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
+    .replace('import.meta.env.VITE_MARKMUSE_INSTANCE', '__testSiteInstance');
   const code = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   vm.runInNewContext(code, {
-    exports, require: name => {
+    exports, __testSiteInstance: undefined, require: name => {
       if (!(name in mocks)) throw new Error('Missing mock: ' + name);
       return mocks[name];
     }, console, ...globals,
@@ -26,9 +27,60 @@ function storage() {
   const data = new Map();
   return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
 }
+function syncKeys(instance) {
+  return load('src/storage/syncStorageKeys.ts', {}, { __testSiteInstance: instance });
+}
+
+test('named build ignores legacy sync config, reloads its own values, and clears only its own keys', async () => {
+  const localStorage = storage();
+  let requests = 0;
+  const Octokit = class { constructor() { requests++; } };
+  const settingsFor = instance => load('src/services/settingsStorage.ts', {
+    '../storage/syncStorageKeys': syncKeys(instance), '@octokit/rest': { Octokit },
+  }, { localStorage });
+  const original = settingsFor();
+  await original.saveSettings({ autoSyncInterval: 15, defaultTheme: 'original' });
+  original.saveGitHubConfig({ repo: 'example/old-notes', token: 'fake-old', basePath: 'old', branch: 'old-branch' });
+  const named = settingsFor('test-site');
+  assert.equal(localStorage.getItem('markmuse-token'), 'fake-old');
+  assert.equal(named.getGitHubConfig(), null);
+  assert.equal((await named.getSettings()).autoSyncInterval, 0);
+  assert.equal(requests, 0);
+  named.saveGitHubConfig({ repo: 'example/new-notes', token: 'fake-new', basePath: 'new', branch: 'new-branch' });
+  await named.saveSettings({ autoSyncInterval: 45 });
+  const reloaded = settingsFor('test-site');
+  assert.deepEqual({ ...reloaded.getGitHubConfig() }, {
+    owner: 'example', repo: 'new-notes', token: 'fake-new', basePath: 'new', branch: 'new-branch',
+  });
+  assert.equal((await reloaded.getSettings()).autoSyncInterval, 45);
+  assert.equal(settingsFor('other-site').getGitHubConfig(), null);
+  await reloaded.clearSettings();
+  assert.equal(named.getGitHubConfig(), null);
+  assert.equal((await named.getSettings()).autoSyncInterval, 0);
+  assert.equal(original.getGitHubConfig().repo, 'old-notes');
+  assert.equal(original.getGitHubConfig().token, 'fake-old');
+  assert.equal((await original.getSettings()).autoSyncInterval, 15);
+  assert.equal(localStorage.getItem('markmuse-default-theme'), 'original');
+  assert.throws(() => syncKeys('markmuse'), /distinct lowercase/);
+});
+
+test('named build does not reuse original sync history even for the same remote', () => {
+  const localStorage = storage();
+  const baselineFor = instance => load('src/storage/syncBaseline.ts', {
+    './syncStorageKeys': syncKeys(instance),
+  }, { localStorage });
+  const original = baselineFor();
+  const named = baselineFor('test-site');
+  original.updateFileBaseline('note.md', 'old-sha', cfg);
+  assert.equal(named.getFileBaseline('note.md', cfg), undefined);
+  named.updateFileBaseline('note.md', 'new-sha', cfg);
+  assert.equal(original.getFileBaseline('note.md', cfg), 'old-sha');
+  assert.equal(named.getFileBaseline('note.md', cfg), 'new-sha');
+});
+
 function setup({ local = 'new', remote = 'old', baseline, failWrite = false } = {}) {
   const writes = [];
-  const baselines = load('src/storage/syncBaseline.ts', {}, { localStorage: storage() });
+  const baselines = load('src/storage/syncBaseline.ts', { './syncStorageKeys': syncKeys() }, { localStorage: storage() });
   if (baseline) baselines.updateFileBaseline('note.md', baseline, cfg);
   const coordinator = load('src/sync/syncCoordinator.ts');
   const engine = load('src/sync/syncEngine.ts', {

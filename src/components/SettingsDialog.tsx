@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { syncStorageKey } from '../storage/syncStorageKeys';
 
 interface Settings {
   githubRepo?: string;
@@ -22,7 +23,7 @@ export function SettingsDialog({ isOpen, onClose }: Props) {
   // 加载设置
   useEffect(() => {
     if (isOpen) {
-      const savedSettings = localStorage.getItem('markmuse-settings');
+      const savedSettings = localStorage.getItem(syncStorageKey('settings'));
       if (savedSettings) {
         try {
           setSettings(JSON.parse(savedSettings));
@@ -36,7 +37,7 @@ export function SettingsDialog({ isOpen, onClose }: Props) {
   // 保存设置
   const handleSave = () => {
     try {
-      localStorage.setItem('markmuse-settings', JSON.stringify(settings));
+      localStorage.setItem(syncStorageKey('settings'), JSON.stringify(settings));
       onClose();
     } catch (e) {
       console.error('保存设置失败:', e);
