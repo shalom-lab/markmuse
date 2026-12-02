@@ -1,6 +1,6 @@
 import { DraftSession } from '../storage/draftSession';
 import { registerSyncPreparation } from '../sync/syncCoordinator';
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import Toolbar from '../components/Toolbar';
 import FileTree from '../components/FileTree';
 import MarkdownEditor from '../components/MarkdownEditor';
@@ -10,6 +10,8 @@ import { getSettings } from '../services/settingsStorage';
 import { showToast } from '../utils/toast';
 import { saveFileContent, getFileContent } from '../storage/fileTreeService';
 
+const ThemeComparePanel = lazy(() => import('../components/ThemeComparePanel'));
+
 export default function EditorPage() {
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
   const [content, setContent] = useState('');
@@ -17,6 +19,8 @@ export default function EditorPage() {
   const [isPreviewVisible, setIsPreviewVisible] = useState(true);
   const [isCssVisible, setIsCssVisible] = useState(true);
   const [isSettingsVisible, setIsSettingsVisible] = useState(false);
+  const [isCompareVisible, setIsCompareVisible] = useState(false);
+  const [compareThemeIds, setCompareThemeIds] = useState<string[] | null>(null);
   const [isThemeManageVisible, setIsThemeManageVisible] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const isSyncingRef = useRef(false);
@@ -106,7 +110,7 @@ export default function EditorPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
-        handleManualSave();
+        if (!isCompareVisible) handleManualSave();
       }
     };
 
@@ -114,7 +118,7 @@ export default function EditorPage() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [autoSave, currentFilePath, content]);
+  }, [autoSave, currentFilePath, content, isCompareVisible]);
 
   const handleContentChange = (newContent: string) => {
     if (transitioning.current) return;
@@ -129,7 +133,7 @@ export default function EditorPage() {
   };
 
   const handleSelectFile = async (filePath: string) => {
-    if (transitioning.current) return;
+    if (transitioning.current || (isCompareVisible && filePath === draft.current.path)) return;
     startTransition();
     try {
       await flushDraft();
@@ -402,6 +406,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
         showToast('帮助文档创建成功', { type: 'success' });
       }
       
+      setIsCompareVisible(false);
       // 确保显示编辑页面（关闭设置、主题管理等）
       setIsSettingsVisible(false);
       setIsThemeManageVisible(false);
@@ -513,11 +518,23 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
         isMarkdownVisible={isMarkdownVisible}
         isPreviewVisible={isPreviewVisible}
         isCssVisible={isCssVisible}
-        isSettingsVisible={isSettingsVisible}
+        isSettingsVisible={!isCompareVisible && isSettingsVisible}
+        isCompareVisible={isCompareVisible}
+        onCompareToggle={() => {
+          if (!isCompareVisible && (isSettingsVisible || isThemeManageVisible)) {
+            setIsSettingsVisible(false);
+            setIsThemeManageVisible(false);
+            setIsMarkdownVisible(true);
+            setIsPreviewVisible(true);
+            setIsCssVisible(true);
+          }
+          setIsCompareVisible(!isCompareVisible);
+        }}
         onMarkdownToggle={setIsMarkdownVisible}
         onPreviewToggle={setIsPreviewVisible}
         onCssToggle={setIsCssVisible}
         onSettingsToggle={(visible) => {
+          setIsCompareVisible(false);
           if (visible) {
             // 打开设置页面，关闭主题管理和其他视图
             setIsSettingsVisible(true);
@@ -535,6 +552,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
         }}
         onFormatAction={handleFormatAction}
         onOpenThemeManage={() => {
+          setIsCompareVisible(false);
           setIsThemeManageVisible(true);
           // 如果打开了主题管理，隐藏其他视图
           setIsMarkdownVisible(false);
@@ -547,7 +565,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
       <div className="flex-1 flex min-h-0">
         <div 
           className={`border-r border-gray-200 transition-all duration-300 ease-in-out flex flex-col overflow-hidden ${
-            isSidebarCollapsed ? 'w-12' : 'w-64'
+            isSidebarCollapsed ? 'w-12' : isCompareVisible ? 'w-24 min-[480px]:w-40 md:w-64' : 'w-64'
           }`}
           style={{
             transitionProperty: 'width',
@@ -565,44 +583,53 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
           />
         </div>
         <div className="flex-1 min-w-0">
-          {isThemeManageVisible ? (
-            <ThemeManagePanel 
-              onClose={() => {
-                setIsThemeManageVisible(false);
-                // 恢复默认视图
-                setIsMarkdownVisible(true);
-                setIsPreviewVisible(true);
-                setIsCssVisible(true);
-              }}
-            />
-          ) : isSettingsVisible ? (
-            <SettingsPanel 
-              onSave={() => {
-                // 保存后关闭设置页面，恢复默认视图
-                setIsSettingsVisible(false);
-                setIsMarkdownVisible(true);
-                setIsPreviewVisible(true);
-                setIsCssVisible(true);
-              }}
-            />
-          ) : currentFilePath ? (
-            <MarkdownEditor 
-              key={currentFilePath}
-              content={content}
-              readOnly={busy}
-              onChange={handleContentChange}
-              currentFilePath={currentFilePath}
-              isMarkdownCollapsed={!isMarkdownVisible}
-              autoSave={autoSave}
-              onSave={handleManualSave}
-              isPreviewCollapsed={!isPreviewVisible}
-              isCssCollapsed={!isCssVisible}
-            />
-          ) : (
-            <div className="h-full flex items-center justify-center text-gray-400">
-              请选择或创建一个文件开始编辑
-            </div>
+          {isCompareVisible && (
+            <Suspense fallback={<p role="status" className="p-5 text-sm text-slate-500">正在加载主题比对…</p>}>
+              <ThemeComparePanel filePath={currentFilePath} content={content}
+                selectedIds={compareThemeIds} onSelectionChange={setCompareThemeIds} />
+            </Suspense>
           )}
+          {/* Keep the current editor mounted so returning from comparison does not lose unsaved style edits. */}
+          <div hidden={isCompareVisible} className="h-full">
+            {isThemeManageVisible ? (
+              <ThemeManagePanel
+                onClose={() => {
+                  setIsThemeManageVisible(false);
+                  // 恢复默认视图
+                  setIsMarkdownVisible(true);
+                  setIsPreviewVisible(true);
+                  setIsCssVisible(true);
+                }}
+              />
+            ) : isSettingsVisible ? (
+              <SettingsPanel
+                onSave={() => {
+                  // 保存后关闭设置页面，恢复默认视图
+                  setIsSettingsVisible(false);
+                  setIsMarkdownVisible(true);
+                  setIsPreviewVisible(true);
+                  setIsCssVisible(true);
+                }}
+              />
+            ) : currentFilePath ? (
+              <MarkdownEditor
+                key={currentFilePath}
+                content={content}
+                readOnly={busy}
+                onChange={handleContentChange}
+                currentFilePath={currentFilePath}
+                isMarkdownCollapsed={!isMarkdownVisible}
+                autoSave={autoSave}
+                onSave={handleManualSave}
+                isPreviewCollapsed={!isPreviewVisible}
+                isCssCollapsed={!isCssVisible}
+              />
+            ) : (
+              <div className="h-full flex items-center justify-center text-gray-400">
+                请选择或创建一个文件开始编辑
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

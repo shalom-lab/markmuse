@@ -14,6 +14,8 @@ interface Props {
   isPreviewVisible: boolean;
   isCssVisible: boolean;
   isSettingsVisible: boolean;
+  isCompareVisible: boolean;
+  onCompareToggle: () => void;
   onMarkdownToggle: (visible: boolean) => void;
   onPreviewToggle: (visible: boolean) => void;
   onCssToggle: (visible: boolean) => void;
@@ -28,6 +30,8 @@ export default function Toolbar({
   isPreviewVisible,
   isCssVisible,
   isSettingsVisible,
+  isCompareVisible,
+  onCompareToggle,
   onMarkdownToggle,
   onPreviewToggle,
   onCssToggle,
@@ -115,9 +119,9 @@ export default function Toolbar({
   }, [isThemeMenuOpen, isViewMenuOpen, isFormatMenuOpen]);
 
   return (
-    <div className="h-12 border-b border-gray-200 flex items-center px-4 justify-between bg-white">
-      <div className="flex items-center space-x-6">
-        <div className="flex items-center space-x-2">
+    <header className="shrink-0 border-b border-gray-200 bg-white">
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-8 gap-y-1 px-3 py-1.5 sm:px-4">
+        <div className="flex shrink-0 items-center gap-2">
           <Logo />
           <a
             href="https://github.com/shalom-lab/markmuse"
@@ -129,7 +133,7 @@ export default function Toolbar({
             MarkMuse
           </a>
         </div>
-        <nav className="flex items-center space-x-4">
+        <nav aria-label="工作区菜单" className="ml-auto flex flex-wrap items-center justify-end gap-1 text-sm sm:gap-3">
           {/* <button className="px-2 py-1 hover:bg-gray-100 rounded">
             文件
           </button> */}
@@ -138,7 +142,8 @@ export default function Toolbar({
           <div className="relative" ref={formatMenuRef}>
             <button
               onClick={() => setIsFormatMenuOpen(!isFormatMenuOpen)}
-              className="px-2 py-1 hover:bg-gray-100 rounded flex items-center gap-1"
+              disabled={isCompareVisible}
+              className="flex items-center gap-1 rounded px-2 py-1 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               格式
               <svg
@@ -181,7 +186,8 @@ export default function Toolbar({
           <div className="relative" ref={menuRef}>
             <button
               onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
-              className="px-2 py-1 hover:bg-gray-100 rounded flex items-center gap-1"
+              disabled={isCompareVisible}
+              className="flex items-center gap-1 rounded px-2 py-1 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               主题
               <svg
@@ -270,7 +276,8 @@ export default function Toolbar({
           <div className="relative" ref={viewMenuRef}>
             <button
               onClick={() => setIsViewMenuOpen(!isViewMenuOpen)}
-              className="px-2 py-1 hover:bg-gray-100 rounded flex items-center gap-1"
+              disabled={isCompareVisible}
+              className="flex items-center gap-1 rounded px-2 py-1 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               视图
               <svg
@@ -283,7 +290,7 @@ export default function Toolbar({
               </svg>
             </button>
             {isViewMenuOpen && (
-              <div className="absolute top-full left-0 mt-1 w-48 bg-white border border-gray-200 rounded-md shadow-lg z-50">
+              <div className="absolute top-full right-0 mt-1 w-48 bg-white border border-gray-200 rounded-md shadow-lg z-50">
               <button
                 onClick={() => onMarkdownToggle(!isMarkdownVisible)}
                 className={`w-full text-left px-4 py-2 hover:bg-gray-100 flex items-center justify-between ${
@@ -327,9 +334,15 @@ export default function Toolbar({
             )}
           </div>
 
-          {/* <button className="px-2 py-1 hover:bg-gray-100 rounded">
-            功能
-          </button> */}
+          <button
+            type="button"
+            aria-pressed={isCompareVisible}
+            onClick={onCompareToggle}
+            className={`rounded px-2 py-1 hover:bg-gray-100 ${isCompareVisible ? 'bg-blue-50 text-blue-600' : ''}`}
+          >
+            比对
+          </button>
+          <span aria-hidden="true" className="hidden h-4 w-px bg-slate-200 sm:block" />
           <button 
             onClick={() => {
               if (onOpenHelp) {
@@ -357,6 +370,6 @@ export default function Toolbar({
           </button>
         </nav>
       </div>
-    </div>
+    </header>
   );
 } 

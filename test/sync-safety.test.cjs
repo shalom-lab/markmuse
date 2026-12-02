@@ -230,6 +230,8 @@ function editorHarness() {
   const mocks = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
+      lazy: () => 'ThemeComparePanel',
+      Suspense: 'Suspense',
       useState(initial) {
         const index = cursor++;
         if (!(index in hooks)) hooks[index] = initial;
@@ -337,4 +339,34 @@ test('failed save prevents destructive file operation from running', async () =>
   }), /disk full/);
   assert.equal(deleted, false);
   assert.equal(component('MarkdownEditor').content, 'latest');
+});
+
+test('theme comparison uses the current draft without saving or changing it', async () => {
+  const { component, files } = editorHarness();
+  await component('FileTree').onSelectFile('folder/a.md');
+  component('MarkdownEditor').onChange('unsaved draft');
+  component('Toolbar').onCompareToggle();
+  assert.equal(component('ThemeComparePanel').filePath, 'folder/a.md');
+  assert.equal(component('ThemeComparePanel').content, 'unsaved draft');
+  component('ThemeComparePanel').onSelectionChange(['default', 'warm']);
+  await component('FileTree').onSelectFile('folder/a.md');
+  assert.equal(files.get('folder/a.md'), 'old');
+  assert.equal(component('ThemeComparePanel').content, 'unsaved draft');
+  component('Toolbar').onCompareToggle();
+  assert.equal(component('ThemeComparePanel'), undefined);
+  assert.equal(component('MarkdownEditor').content, 'unsaved draft');
+  component('Toolbar').onCompareToggle();
+  assert.deepEqual(component('ThemeComparePanel').selectedIds, ['default', 'warm']);
+});
+
+test('selecting another file while comparing keeps comparison open and updates its content', async () => {
+  const { component, files } = editorHarness();
+  component('Toolbar').onCompareToggle();
+  assert.equal(component('ThemeComparePanel').filePath, null);
+  await component('FileTree').onSelectFile('folder/a.md');
+  await component('FileTree').onSelectFile('b.md');
+  assert.equal(component('ThemeComparePanel').filePath, 'b.md');
+  assert.equal(component('ThemeComparePanel').content, 'other');
+  assert.equal(files.get('folder/a.md'), 'old');
+  assert.equal(files.get('b.md'), 'other');
 });
