@@ -232,7 +232,7 @@ function editorHarness() {
     react: {
       useState(initial) {
         const index = cursor++;
-        if (!(index in hooks)) hooks[index] = typeof initial === 'function' ? initial() : initial;
+        if (!(index in hooks)) hooks[index] = initial;
         return [hooks[index], value => { hooks[index] = value; }];
       },
       useRef(initial) {
@@ -242,19 +242,12 @@ function editorHarness() {
       },
       useEffect() {},
     },
-    'lucide-react': { Plus: 'Plus' },
-    '../storage/syncStorageKeys': syncKeys(),
     '../storage/draftSession': load('src/storage/draftSession.ts'),
     '../sync/syncCoordinator': { registerSyncPreparation() {} },
     '../services/settingsStorage': {},
     '../utils/toast': { showToast: text => notices.push(text) },
     '../storage/fileTreeService': {
       getFileContent: async path => files.get(path) ?? null,
-      createUntitledFile: async parent => {
-        const path = (parent ? parent + '/' : '') + '未命名.md';
-        files.set(path, '');
-        return path;
-      },
       saveFileContent: async (path, content) => {
         if (fail) throw new Error('disk full');
         files.set(path, content);
@@ -265,8 +258,7 @@ function editorHarness() {
     mocks['../components/' + name] = { default: name };
   }
   const { default: EditorPage } = load('src/pages/EditorPage.tsx', mocks, {
-    setTimeout: () => 1, clearTimeout() {}, localStorage: storage(),
-    window: { dispatchEvent() {} }, Event: class {},
+    setTimeout: () => 1, clearTimeout() {},
   });
   function component(name) {
     cursor = 0;
@@ -345,55 +337,4 @@ test('failed save prevents destructive file operation from running', async () =>
   }), /disk full/);
   assert.equal(deleted, false);
   assert.equal(component('MarkdownEditor').content, 'latest');
-});
-
-test('one-click draft creation flushes the current draft and opens the new draft in the editor', async () => {
-  const { component, files } = editorHarness();
-  await component('FileTree').onSelectFile('folder/a.md');
-  component('MarkdownEditor').onChange('latest');
-  await component('FileTree').onCreateDraft('folder');
-  assert.equal(files.get('folder/a.md'), 'latest');
-  assert.equal(files.get('folder/未命名.md'), '');
-  assert.equal(component('MarkdownEditor').currentFilePath, 'folder/未命名.md');
-  assert.equal(component('MarkdownEditor').focusOnOpen, true);
-  assert.equal(component('MarkdownEditor').isCssCollapsed, true);
-});
-
-test('draft creation leaves the current draft alone when saving fails', async () => {
-  const { component, files, failSave } = editorHarness();
-  await component('FileTree').onSelectFile('folder/a.md');
-  component('MarkdownEditor').onChange('latest');
-  failSave();
-  await component('FileTree').onCreateDraft('folder');
-  assert.equal(files.has('folder/未命名.md'), false);
-  assert.equal(component('MarkdownEditor').currentFilePath, 'folder/a.md');
-  assert.equal(component('MarkdownEditor').content, 'latest');
-});
-
-test('opening and closing settings preserves the selected writing layout', async () => {
-  const { component } = editorHarness();
-  await component('FileTree').onSelectFile('folder/a.md');
-  component('Toolbar').onCssToggle(true);
-  component('Toolbar').onSettingsToggle(true);
-  component('SettingsPanel').onSave();
-  assert.equal(component('MarkdownEditor').isCssCollapsed, false);
-});
-
-test('untitled filename allocation is folder scoped and does not replace existing drafts', async () => {
-  const files = new Map([['files/notes/未命名.md', 'original'], ['files/notes/未命名 2.md', 'second']]);
-  let lockRequests = 0;
-  const service = load('src/storage/fileTreeService.ts', {
-    './opfsFs': {
-      readTextFile: async path => files.get(path) ?? null,
-      writeTextFile: async (path, body) => { files.set(path, body); },
-      createDirectory: async () => {},
-    },
-    '../types/type': { FILES_DIR: 'files', THEMES_DIR: '.themes' },
-    './pathUtils': { toPhysicalPath: path => 'files/' + path },
-  }, { Error, navigator: { locks: { request: async (_name, work) => { lockRequests++; return work(); } } } });
-  assert.equal(await service.createUntitledFile('notes'), 'notes/未命名 3.md');
-  assert.equal(await service.createUntitledFile(null), '未命名.md');
-  assert.equal(files.get('files/notes/未命名.md'), 'original');
-  assert.equal(files.get('files/notes/未命名 2.md'), 'second');
-  assert.equal(lockRequests, 2);
 });

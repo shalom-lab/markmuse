@@ -8,29 +8,14 @@ import SettingsPanel from '../components/SettingsPanel';
 import ThemeManagePanel from '../components/ThemeManagePanel';
 import { getSettings } from '../services/settingsStorage';
 import { showToast } from '../utils/toast';
-import { Plus } from 'lucide-react';
-import { syncStorageKey } from '../storage/syncStorageKeys';
-import { saveFileContent, getFileContent, createUntitledFile, renameFileOrFolder } from '../storage/fileTreeService';
-
-const layoutKey = syncStorageKey('editor-layout');
-
-function readLayout() {
-  const fallback = { markdown: true, preview: true, css: false };
-  try {
-    const value = JSON.parse(localStorage.getItem(layoutKey) ?? 'null');
-    return value && ['markdown', 'preview', 'css'].every(key => typeof value[key] === 'boolean') &&
-      (value.markdown || value.preview || value.css) ? value as typeof fallback : fallback;
-  } catch {
-    return fallback;
-  }
-}
+import { saveFileContent, getFileContent } from '../storage/fileTreeService';
 
 export default function EditorPage() {
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
   const [content, setContent] = useState('');
-  const [isMarkdownVisible, setIsMarkdownVisible] = useState(() => readLayout().markdown);
-  const [isPreviewVisible, setIsPreviewVisible] = useState(() => readLayout().preview);
-  const [isCssVisible, setIsCssVisible] = useState(() => readLayout().css);
+  const [isMarkdownVisible, setIsMarkdownVisible] = useState(true);
+  const [isPreviewVisible, setIsPreviewVisible] = useState(true);
+  const [isCssVisible, setIsCssVisible] = useState(true);
   const [isSettingsVisible, setIsSettingsVisible] = useState(false);
   const [isThemeManageVisible, setIsThemeManageVisible] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -41,15 +26,6 @@ export default function EditorPage() {
   const draft = useRef(new DraftSession(saveFileContent));
   const transitioning = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [newDraftPath, setNewDraftPath] = useState<string | null>(null);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(layoutKey, JSON.stringify({
-        markdown: isMarkdownVisible, preview: isPreviewVisible, css: isCssVisible,
-      }));
-    } catch { /* unavailable storage should not prevent writing */ }
-  }, [isMarkdownVisible, isPreviewVisible, isCssVisible]);
 
   const cancelSaveTimer = () => {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
@@ -159,27 +135,9 @@ export default function EditorPage() {
       await flushDraft();
       const text = await getFileContent(filePath);
       if (text === null) throw new Error('文件不存在或无法读取');
-      setNewDraftPath(null);
       showDraft(filePath, text);
     } catch (error) {
       showToast(error instanceof Error ? error.message : '打开失败，当前稿件已保留', { type: 'error' });
-    } finally { endTransition(); }
-  };
-
-  const handleCreateDraft = async (parentPath: string | null) => {
-    if (transitioning.current) return;
-    startTransition();
-    try {
-      await flushDraft();
-      const path = await createUntitledFile(parentPath);
-      setNewDraftPath(path);
-      setIsSettingsVisible(false);
-      setIsThemeManageVisible(false);
-      setIsMarkdownVisible(true);
-      showDraft(path, '');
-      window.dispatchEvent(new Event('markmuse-files-changed'));
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '新建失败，请重试', { type: 'error' });
     } finally { endTransition(); }
   };
 
@@ -193,13 +151,6 @@ export default function EditorPage() {
         showDraft(nextPath === null ? null : nextPath + current.slice(path.length), nextPath === null ? '' : draft.current.content);
       }
     } finally { endTransition(); }
-  };
-
-  const handleRenameDraft = async (name: string) => {
-    const path = draft.current.path;
-    if (!path) return;
-    await handleFileMutation(path, () => renameFileOrFolder(path, name + '.md'));
-    window.dispatchEvent(new Event('markmuse-files-changed'));
   };
 
   const handleFormatAction = (shortcut: string) => {
@@ -456,6 +407,7 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
       setIsThemeManageVisible(false);
       setIsMarkdownVisible(true);
       setIsPreviewVisible(true);
+      setIsCssVisible(true);
     } catch (error) {
       console.error('打开帮助文档失败:', error);
       showToast('打开帮助文档失败，请重试', { type: 'error' });
@@ -562,22 +514,32 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
         isPreviewVisible={isPreviewVisible}
         isCssVisible={isCssVisible}
         isSettingsVisible={isSettingsVisible}
-        onMarkdownToggle={visible => { if (visible || isPreviewVisible || isCssVisible) setIsMarkdownVisible(visible); }}
-        onPreviewToggle={visible => { if (visible || isMarkdownVisible || isCssVisible) setIsPreviewVisible(visible); }}
-        onCssToggle={visible => {
-          if (visible || isMarkdownVisible || isPreviewVisible) setIsCssVisible(visible);
-          if (visible && currentFilePath) {
-            setIsSettingsVisible(false);
-            setIsThemeManageVisible(false);
-          }
-        }}
+        onMarkdownToggle={setIsMarkdownVisible}
+        onPreviewToggle={setIsPreviewVisible}
+        onCssToggle={setIsCssVisible}
         onSettingsToggle={(visible) => {
-          setIsSettingsVisible(visible);
-          if (visible) setIsThemeManageVisible(false);
+          if (visible) {
+            // 打开设置页面，关闭主题管理和其他视图
+            setIsSettingsVisible(true);
+            setIsThemeManageVisible(false);
+            setIsMarkdownVisible(false);
+            setIsPreviewVisible(false);
+            setIsCssVisible(false);
+          } else {
+            // 关闭设置页面，恢复默认视图
+            setIsSettingsVisible(false);
+            setIsMarkdownVisible(true);
+            setIsPreviewVisible(true);
+            setIsCssVisible(true);
+          }
         }}
         onFormatAction={handleFormatAction}
         onOpenThemeManage={() => {
           setIsThemeManageVisible(true);
+          // 如果打开了主题管理，隐藏其他视图
+          setIsMarkdownVisible(false);
+          setIsPreviewVisible(false);
+          setIsCssVisible(false);
           setIsSettingsVisible(false);
         }}
         onOpenHelp={handleOpenHelp}
@@ -597,7 +559,6 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
           <FileTree 
             currentFilePath={currentFilePath} 
             onSelectFile={handleSelectFile}
-            onCreateDraft={handleCreateDraft}
             onMutate={handleFileMutation}
             isCollapsed={isSidebarCollapsed}
             onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
@@ -605,9 +566,25 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
         </div>
         <div className="flex-1 min-w-0">
           {isThemeManageVisible ? (
-            <ThemeManagePanel onClose={() => setIsThemeManageVisible(false)} />
+            <ThemeManagePanel 
+              onClose={() => {
+                setIsThemeManageVisible(false);
+                // 恢复默认视图
+                setIsMarkdownVisible(true);
+                setIsPreviewVisible(true);
+                setIsCssVisible(true);
+              }}
+            />
           ) : isSettingsVisible ? (
-            <SettingsPanel onSave={() => setIsSettingsVisible(false)} />
+            <SettingsPanel 
+              onSave={() => {
+                // 保存后关闭设置页面，恢复默认视图
+                setIsSettingsVisible(false);
+                setIsMarkdownVisible(true);
+                setIsPreviewVisible(true);
+                setIsCssVisible(true);
+              }}
+            />
           ) : currentFilePath ? (
             <MarkdownEditor 
               key={currentFilePath}
@@ -615,8 +592,6 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
               readOnly={busy}
               onChange={handleContentChange}
               currentFilePath={currentFilePath}
-              focusOnOpen={newDraftPath === currentFilePath}
-              onRename={handleRenameDraft}
               isMarkdownCollapsed={!isMarkdownVisible}
               autoSave={autoSave}
               onSave={handleManualSave}
@@ -624,12 +599,8 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
               isCssCollapsed={!isCssVisible}
             />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <p className="text-base font-medium text-gray-700">开始写一篇文稿</p>
-              <button type="button" disabled={busy} onClick={() => void handleCreateDraft(null)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
-              ><Plus size={16} aria-hidden="true" /> 新建文稿</button>
-              <p className="text-sm text-gray-500">也可以从左侧打开已有文稿。</p>
+            <div className="h-full flex items-center justify-center text-gray-400">
+              请选择或创建一个文件开始编辑
             </div>
           )}
         </div>

@@ -124,24 +124,6 @@ export async function createFile(fullPath: string): Promise<string> {
   return fullPath;
 }
 
-// Fast creation, scoped to the requested folder. Coordinate duplicate-name
-// allocation across same-origin tabs without replacing any existing draft.
-export async function createUntitledFile(parentPath: string | null): Promise<string> {
-  const create = async () => {
-    for (let n = 1; n <= 10000; n++) {
-      const name = n === 1 ? '未命名.md' : `未命名 ${n}.md`;
-      const path = parentPath ? `${parentPath}/${name}` : name;
-      try {
-        return await createFile(path);
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== `文件 "${path}" 已存在`) throw error;
-      }
-    }
-    throw new Error('未命名文稿太多，请先整理文件');
-  };
-  return navigator.locks ? navigator.locks.request('markmuse-create-untitled', create) : create();
-}
-
 // 创建新文件夹（接收完整逻辑路径，如 "foo/bar"）
 export async function createFolder(fullPath: string): Promise<string> {
   const physicalPath = toPhysicalPath(fullPath);
