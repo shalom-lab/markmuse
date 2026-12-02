@@ -7,6 +7,7 @@ import MarkdownEditor from '../components/MarkdownEditor';
 import SettingsPanel from '../components/SettingsPanel';
 import ThemeManagePanel from '../components/ThemeManagePanel';
 import { getSettings } from '../services/settingsStorage';
+import { IS_NAMED_INSTANCE } from '../storage/syncStorageKeys';
 import { showToast } from '../utils/toast';
 import { saveFileContent, getFileContent } from '../storage/fileTreeService';
 
@@ -625,8 +626,11 @@ A: 所有数据存储在浏览器的 OPFS（Origin Private File System）中，�
                 isCssCollapsed={!isCssVisible}
               />
             ) : (
-              <div className="h-full flex items-center justify-center text-gray-400">
-                请选择或创建一个文件开始编辑
+              <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-gray-500">
+                <p>请选择或创建一个文件开始编辑</p>
+                {IS_NAMED_INSTANCE && <p className="max-w-sm text-sm text-slate-500">
+                  此站使用独立文稿空间。原来共用的文稿仍在原站，未自动复制到这里。
+                </p>}
               </div>
             )}
           </div>

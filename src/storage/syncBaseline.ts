@@ -1,15 +1,17 @@
 import type { GitHubConfig } from '../types/type';
-import { syncStorageKey } from './syncStorageKeys';
+import { IS_NAMED_INSTANCE, syncStorageKey } from './syncStorageKeys';
 
 // 同步基线存储：记录上次成功同步时每个文件的 SHA
 // 用于判断文件是否被修改，以及处理冲突
 
 function baselineKey(cfg?: GitHubConfig): string {
   // Do not trust legacy unscoped baselines for a configured repository.
-  return cfg ? syncStorageKey('sync-baseline:v2:') + JSON.stringify([
+  // Named workspaces must not reuse baselines made against the former shared OPFS directory.
+  const prefix = IS_NAMED_INSTANCE ? 'workspace-sync-baseline:v1' : 'sync-baseline';
+  return cfg ? syncStorageKey(prefix + (IS_NAMED_INSTANCE ? ':' : ':v2:')) + JSON.stringify([
     cfg.owner.toLowerCase(), cfg.repo.toLowerCase(), cfg.branch,
     (cfg.basePath || '').replace(/^\/+|\/+$/g, '')
-  ]) : syncStorageKey('sync-baseline');
+  ]) : syncStorageKey(prefix);
 }
 
 export interface SyncBaseline {

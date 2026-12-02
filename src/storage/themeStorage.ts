@@ -1,9 +1,10 @@
 import { getAppRootDir, readTextFile, writeTextFile, deleteFile } from './opfsFs';
 import { themes as builtInThemes } from '../themes';
 import type { StoredTheme } from '../types/type';
+import { syncStorageKey } from './syncStorageKeys';
 
 const THEMES_DIR = '.themes';
-const META_STORAGE_KEY = 'markmuse-themes-meta';
+const META_STORAGE_KEY = syncStorageKey('themes-meta');
 
 // 元数据接口（存储在 localStorage）
 interface ThemeMeta {

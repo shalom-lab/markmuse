@@ -2,11 +2,12 @@
 // 目前主要用于 Markdown 文件的本地存储和同步
 
 import type { FsEntry } from '../types/type';
+import { OPFS_ROOT_NAME } from './syncStorageKeys';
 
-// 获取应用根目录：<origin>/markmuse
+// Default installations keep their existing directory; named ones never fall back to it.
 export async function getAppRootDir(): Promise<FileSystemDirectoryHandle> {
   const root = await (navigator.storage as any).getDirectory();
-  const appDir = await root.getDirectoryHandle('markmuse', { create: true });
+  const appDir = await root.getDirectoryHandle(OPFS_ROOT_NAME, { create: true });
   return appDir;
 }
 
@@ -153,7 +154,7 @@ export async function renameEntry(oldPath: string, newPath: string): Promise<voi
   }
   if (oldName === newName) return;
 
-  await navigator.locks.request('markmuse:rename', async () => {
+  await navigator.locks.request(OPFS_ROOT_NAME + ':rename', async () => {
     let parent = await getAppRootDir();
     for (const part of oldParts) parent = await parent.getDirectoryHandle(part);
     let source: Entry | undefined;

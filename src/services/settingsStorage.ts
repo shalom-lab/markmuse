@@ -19,7 +19,8 @@ const REPO_KEY = syncStorageKey('repo');
 const TOKEN_KEY = syncStorageKey('token');
 const PATH_KEY = syncStorageKey('path');
 const BRANCH_KEY = syncStorageKey('branch');
-const DEFAULT_THEME_KEY = 'markmuse-default-theme'; // localStorage 降级存储
+const DEFAULT_THEME_KEY = syncStorageKey('default-theme');
+const WORKSPACE_SYNC_OPT_IN_KEY = syncStorageKey('workspace-auto-sync:v1');
 
 /**
  * 获取设置（从 localStorage）
@@ -32,6 +33,11 @@ export async function getSettings(): Promise<Settings> {
       autoSave: true,
       autoSyncInterval: DEFAULT_AUTO_SYNC_INTERVAL,
     };
+
+    // An interval saved while this instance used the shared files does not opt in the new workspace.
+    if (IS_NAMED_INSTANCE && localStorage.getItem(WORKSPACE_SYNC_OPT_IN_KEY) !== '1') {
+      settings.autoSyncInterval = 0;
+    }
 
     // 从 localStorage 获取 defaultTheme
     try {
@@ -63,6 +69,9 @@ export async function saveSettings(settings: Settings): Promise<void> {
 
     // 保存基本设置到 localStorage
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(otherSettings));
+    if (IS_NAMED_INSTANCE && (settings.autoSyncInterval ?? 0) > 0) {
+      localStorage.setItem(WORKSPACE_SYNC_OPT_IN_KEY, '1');
+    }
 
     // 保存 defaultTheme 到 localStorage
     if (defaultTheme !== undefined) {
@@ -91,8 +100,8 @@ export async function clearSettings(): Promise<void> {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(PATH_KEY);
   localStorage.removeItem(BRANCH_KEY);
-  // Named builds still share theme assets and their legacy preference.
-  if (!IS_NAMED_INSTANCE) localStorage.removeItem(DEFAULT_THEME_KEY);
+  localStorage.removeItem(DEFAULT_THEME_KEY);
+  if (IS_NAMED_INSTANCE) localStorage.removeItem(WORKSPACE_SYNC_OPT_IN_KEY);
 }
 
 /**

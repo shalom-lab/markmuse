@@ -52,7 +52,7 @@ export interface FileTreeNode {
  * 
  * 存储位置：
  * - CSS 文件：OPFS .themes/{id}.css
- * - 元数据：localStorage (markmuse-themes-meta)
+ * - 元数据：localStorage（按站点区分）
  */
 export interface Theme {
   id: string;   // 稳定 ID，与文件名（id.css）对应，只允许英文、数字、-、_

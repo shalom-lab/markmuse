@@ -78,6 +78,104 @@ test('named build does not reuse original sync history even for the same remote'
   assert.equal(named.getFileBaseline('note.md', cfg), 'new-sha');
 });
 
+
+test('existing named settings keep GitHub credentials but do not carry over the shared workspace sync schedule or history', async () => {
+  const localStorage = storage();
+  const keys = syncKeys('test-site');
+  const settings = load('src/services/settingsStorage.ts', {
+    '../storage/syncStorageKeys': keys, '@octokit/rest': { Octokit: class {} },
+  }, { localStorage });
+  localStorage.setItem('markmuse-default-theme', 'legacy-theme');
+  localStorage.setItem(keys.syncStorageKey('settings'), '{"autoSave":false,"autoSyncInterval":15}');
+  localStorage.setItem(keys.syncStorageKey('repo'), 'example/named');
+  localStorage.setItem(keys.syncStorageKey('token'), 'test');
+  const oldBaselineKey = keys.syncStorageKey('sync-baseline:v2:') + JSON.stringify(['owner','notes','main','']);
+  localStorage.setItem(oldBaselineKey, '{"note.md":"shared"}');
+  const baselines = load('src/storage/syncBaseline.ts', { './syncStorageKeys': keys }, { localStorage });
+  assert.equal(settings.getGitHubConfig().repo, 'named');
+  assert.deepEqual({ ...await settings.getSettings() }, { autoSave: false, autoSyncInterval: 0 });
+  assert.equal(baselines.getFileBaseline('note.md', cfg), undefined);
+  baselines.updateFileBaseline('note.md', 'independent', cfg);
+  assert.equal(baselines.getFileBaseline('note.md', cfg), 'independent');
+  assert.equal(localStorage.getItem(oldBaselineKey), '{"note.md":"shared"}');
+  await settings.saveSettings({ autoSyncInterval: 20, defaultTheme: 'named-theme' });
+  assert.equal((await settings.getSettings()).autoSyncInterval, 20);
+  assert.equal((await settings.getSettings()).defaultTheme, 'named-theme');
+  assert.equal(localStorage.getItem('markmuse-default-theme'), 'legacy-theme');
+});
+
+function mockDirectory(name) {
+  const items = new Map();
+  const get = (entry, kind, create, make) => {
+    if (!items.has(entry) && create) items.set(entry, make());
+    if (!items.has(entry)) throw new DOMException('missing', 'NotFoundError');
+    if (items.get(entry).kind !== kind) throw new DOMException('wrong type', 'TypeMismatchError');
+    return items.get(entry);
+  };
+  return {
+    name, kind: 'directory',
+    async *entries() { yield* items; },
+    getDirectoryHandle: async (entry, { create } = {}) =>
+      get(entry, 'directory', create, () => mockDirectory(entry)),
+    getFileHandle: async (entry, { create } = {}) =>
+      get(entry, 'file', create, () => {
+        let bytes = '';
+        return {
+          kind: 'file',
+          getFile: async () => ({ text: async () => bytes }),
+          createWritable: async () => ({
+            write: async value => { bytes = typeof value === 'string' ? value : await value.text(); },
+            close: async () => {}, abort: async () => {},
+          }),
+        };
+      }),
+    async removeEntry(entry) {
+      if (!items.delete(entry)) throw new DOMException('missing', 'NotFoundError');
+    },
+  };
+}
+
+test('same-origin workspaces keep legacy files and isolate same-name drafts and theme metadata', async () => {
+  const root = mockDirectory('origin');
+  const lockNames = [];
+  const navigator = {
+    storage: { getDirectory: async () => root },
+    locks: { request: async (name, action) => { lockNames.push(name); return action(); } },
+  };
+  const localStorage = storage();
+  const workspace = instance => {
+    const keys = syncKeys(instance);
+    const opfs = load('src/storage/opfsFs.ts', { './syncStorageKeys': keys }, { navigator, DOMException });
+    const themes = load('src/storage/themeStorage.ts', {
+      './syncStorageKeys': keys, './opfsFs': opfs, '../themes': { themes: [] },
+    }, { localStorage });
+    return { opfs, themes, keys };
+  };
+  const original = workspace();
+  await original.opfs.writeTextFile('files/note.md', '# original');
+  await original.themes.createTheme('custom', 'Original', '#markmuse { color: red; }');
+  const named = workspace('test-site');
+  assert.equal((await original.opfs.getAppRootDir()).name, 'markmuse');
+  assert.equal((await named.opfs.getAppRootDir()).name, 'markmuse-instance-test-site');
+  assert.equal(await named.opfs.readTextFile('files/note.md'), null);
+  assert.equal((await named.themes.listThemes()).length, 0);
+  await named.opfs.writeTextFile('files/note.md', '# named');
+  await named.themes.createTheme('custom', 'Named', '#markmuse { color: blue; }');
+  assert.equal(await named.opfs.readTextFile('files/note.md'), '# named');
+  assert.equal(await original.opfs.readTextFile('files/note.md'), '# original');
+  assert.equal((await original.themes.listThemes())[0].name, 'Original');
+  assert.equal((await named.themes.listThemes())[0].name, 'Named');
+  assert.notEqual(named.keys.syncStorageKey('compare-columns'), original.keys.syncStorageKey('compare-columns'));
+  await named.opfs.renameEntry('files/note.md', 'files/renamed.md');
+  assert.deepEqual(lockNames, ['markmuse-instance-test-site:rename']);
+  await named.opfs.deleteDirectory('files');
+  await named.themes.deleteTheme('custom');
+  assert.equal(await named.opfs.readTextFile('files/renamed.md'), null);
+  assert.equal(await original.opfs.readTextFile('files/note.md'), '# original');
+  assert.equal((await original.themes.listThemes())[0].name, 'Original');
+  assert.equal((await workspace('another-site').opfs.listAllEntries()).length, 0);
+});
+
 function setup({ local = 'new', remote = 'old', baseline, failWrite = false } = {}) {
   const writes = [];
   const baselines = load('src/storage/syncBaseline.ts', { './syncStorageKeys': syncKeys() }, { localStorage: storage() });
@@ -247,6 +345,7 @@ function editorHarness() {
     '../storage/draftSession': load('src/storage/draftSession.ts'),
     '../sync/syncCoordinator': { registerSyncPreparation() {} },
     '../services/settingsStorage': {},
+    '../storage/syncStorageKeys': syncKeys(),
     '../utils/toast': { showToast: text => notices.push(text) },
     '../storage/fileTreeService': {
       getFileContent: async path => files.get(path) ?? null,
