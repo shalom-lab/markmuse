@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
+import { FolderInput } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Toast } from './Toast';
-import { buildFileTree, removeFile, removeFolder, createFile, createFolder, renameFileOrFolder } from '../storage/fileTreeService';
+import { buildFileTree, removeFile, removeFolder, createFile, createFolder, renameFileOrFolder, moveFileToFolder } from '../storage/fileTreeService';
 import { getGitHubConfig } from '../services/settingsStorage';
 import { syncAllMarkdownFiles } from '../sync/syncEngine';
 import { showToast } from '../utils/toast';
@@ -24,6 +25,7 @@ interface TreeNodeProps {
     onSelect: (path: string) => void;
     onDelete: (path: string, type: 'file' | 'folder', name: string) => void;
     onCreate: (type: 'file' | 'folder', parentPath: string | null) => void;
+    onMove: (path: string) => void;
     onRename: (oldPath: string, newName: string) => Promise<void>;
     creatingNode?: CreatingNode | null;
     creatingName?: string;
@@ -44,6 +46,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
     onDelete,
     onCreate,
     onRename,
+    onMove,
     creatingNode,
     creatingName = '',
     setCreatingName,
@@ -208,7 +211,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                 
                 {/* 操作按钮 - 悬停时显示 */}
                 {!isEditing && (
-                    <div className="opacity-0 group-hover:opacity-100 flex items-center space-x-1 ml-2">
+                    <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 flex items-center space-x-1 ml-2">
                         {node.type === 'folder' && (
                             <>
                                 <button
@@ -234,6 +237,13 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                         >
                             ✏️
                         </button>
+                        {node.type === 'file' && (
+                            <button type="button" title="移动到…" aria-label="移动到…"
+                                className="rounded p-1 text-slate-600 hover:bg-gray-200"
+                                onClick={event => { event.stopPropagation(); onMove(node.path); }}>
+                                <FolderInput className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                        )}
                         <button
                             onClick={handleDelete}
                             className="p-1 hover:bg-red-100 rounded text-red-500 text-xs"
@@ -297,6 +307,7 @@ const TreeNode: React.FC<TreeNodeProps> = ({
                             onDelete={onDelete}
                             onCreate={onCreate}
                             onRename={onRename}
+                             onMove={onMove}
                             creatingNode={creatingNode}
                             creatingName={creatingName}
                             setCreatingName={setCreatingName}
@@ -334,6 +345,33 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
         type: 'info' | 'error';
     } | null>(null);
     const [isSyncing, setIsSyncing] = useState(false);
+
+    const [movePath, setMovePath] = useState<string | null>(null);
+    const [destination, setDestination] = useState<string | null>(null);
+    const [moveError, setMoveError] = useState('');
+    const [isMoving, setIsMoving] = useState(false);
+    const moveDialog = useRef<HTMLDialogElement>(null);
+
+    useEffect(() => {
+        if (movePath && moveDialog.current && !moveDialog.current.open) moveDialog.current.showModal();
+    }, [movePath]);
+
+    const openMove = (path: string) => {
+        setMovePath(path);
+        setDestination(null);
+        setMoveError('');
+    };
+
+    const closeMove = () => {
+        moveDialog.current?.close();
+        setMovePath(null);
+    };
+
+    const collectFolders = (nodes: FileTreeNode[]): string[] =>
+        nodes.flatMap(node => node.type === 'folder' ? [node.path, ...collectFolders(node.children ?? [])] : []);
+
+    const currentParent = movePath?.split('/').slice(0, -1).join('/');
+    const destinations = movePath ? ['', ...collectFolders(fileTree)].filter(path => path !== currentParent) : [];
 
     // 加载文件树
     const loadFileTree = async () => {
@@ -504,6 +542,29 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
         }
     };
 
+    const confirmMove = async () => {
+        if (!movePath || destination === null || !destinations.includes(destination) || isMoving) return;
+        setIsMoving(true);
+        setMoveError('');
+        try {
+            await onMutate(movePath, () => moveFileToFolder(movePath, destination || null));
+            setExpandedPaths(previous => {
+                const next = new Set(previous);
+                const parts = destination.split('/').filter(Boolean);
+                parts.forEach((_, index) => next.add(parts.slice(0, index + 1).join('/')));
+                return next;
+            });
+            closeMove();
+            await loadFileTree();
+            showToast('已移动到' + (destination ? '「' + destination + '」' : '根目录'), { type: 'success' });
+        } catch (error) {
+            setMoveError(error instanceof Error ? error.message : '移动失败，请重试');
+            await loadFileTree();
+        } finally {
+            setIsMoving(false);
+        }
+    };
+
     // 增量推送
     const handleSync = async () => {
         const githubConfig = getGitHubConfig();
@@ -668,6 +729,7 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                                             onDelete={handleDelete}
                                             onCreate={handleStartCreate}
                                             onRename={handleRename}
+                                             onMove={openMove}
                                             creatingNode={creatingNode}
                                             creatingName={creatingName}
                                             setCreatingName={setCreatingName}
@@ -744,6 +806,39 @@ export default function FileTree({ currentFilePath, onSelectFile, onMutate, isCo
                     </div>
                 )}
             </div>
+
+            {movePath && (
+                <dialog ref={moveDialog} aria-labelledby="move-file-title"
+                    onCancel={event => { event.preventDefault(); if (!isMoving) closeMove(); }}
+                    className="w-[calc(100%_-_2rem)] max-w-md rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/35">
+                    <form onSubmit={event => { event.preventDefault(); void confirmMove(); }}>
+                        <header className="border-b border-slate-100 px-5 py-4">
+                            <h2 id="move-file-title" className="font-semibold">移动到文件夹</h2>
+                            <p className="mt-1 break-all text-sm text-slate-500">{movePath.split('/').pop()}</p>
+                        </header>
+                        <div className="space-y-2 px-5 py-4">
+                            <label htmlFor="move-file-target" className="block text-sm font-medium">目标文件夹</label>
+                            <select id="move-file-target" value={destination === null ? 'none' : 'folder:' + destination}
+                                onChange={event => { setDestination(event.target.value.slice(7)); setMoveError(''); }}
+                                disabled={isMoving || !destinations.length}
+                                className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm">
+                                <option value="none" disabled>{destinations.length ? '请选择目标文件夹' : '没有其他文件夹可选'}</option>
+                                {destinations.map(path => <option key={path} value={'folder:' + path}>{path || '根目录'}</option>)}
+                            </select>
+                            <p className="text-xs text-slate-500">只移动本地文件，不删除 GitHub 上的旧路径。</p>
+                            {moveError && <p role="alert" className="text-sm text-red-700">{moveError}</p>}
+                        </div>
+                        <footer className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+                            <button type="button" onClick={closeMove} disabled={isMoving}
+                                className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm disabled:opacity-50">取消</button>
+                            <button type="submit" disabled={isMoving || destination === null || !destinations.includes(destination)}
+                                className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40">
+                                {isMoving ? '正在移动…' : '移动'}
+                            </button>
+                        </footer>
+                    </form>
+                </dialog>
+            )}
 
             <ConfirmDialog
                 isOpen={!!deleteConfirm}

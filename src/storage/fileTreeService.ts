@@ -1,6 +1,6 @@
 // 基于 OPFS 的文件树服务
 
-import { listAllEntries, readTextFile, writeTextFile, deleteFile, createDirectory, deleteDirectory, renameEntry } from './opfsFs';
+import { listAllEntries, readTextFile, writeTextFile, deleteFile, createDirectory, deleteDirectory, renameEntry, moveFileEntry } from './opfsFs';
 import type { FileTreeNode } from '../types/type';
 import { FILES_DIR, THEMES_DIR } from '../types/type';
 import { toPhysicalPath, toLogicalPath } from './pathUtils';
@@ -185,6 +185,15 @@ export async function renameFileOrFolder(oldLogicalPath: string, newName: string
   await renameEntry(oldPhysicalPath, newPhysicalPath);
   
   return newLogicalPath;
+}
+
+// null means the document root. Only existing destinations are allowed.
+export async function moveFileToFolder(oldLogicalPath: string, destination: string | null): Promise<string> {
+  const fileName = oldLogicalPath.split('/').pop();
+  if (!fileName || !/\.md$/i.test(fileName)) throw new Error('目前只支持移动 Markdown 文件');
+  const nextPath = destination === null ? fileName : `${destination}/${fileName}`;
+  await moveFileEntry(`${FILES_DIR}/${oldLogicalPath}`, `${FILES_DIR}/${nextPath}`);
+  return nextPath;
 }
 
 // 清空所有文件（只清空 files/ 目录）

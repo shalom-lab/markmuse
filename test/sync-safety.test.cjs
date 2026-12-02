@@ -469,3 +469,71 @@ test('selecting another file while comparing keeps comparison open and updates i
   assert.equal(files.get('folder/a.md'), 'old');
   assert.equal(files.get('b.md'), 'other');
 });
+
+test('move a Markdown file into a nested folder and back to root without overwriting', async () => {
+  const root = mockDirectory('origin');
+  const keys = syncKeys('test-site');
+  const navigator = {
+    storage: { getDirectory: async () => root },
+    locks: { request: async (_, action) => action() },
+  };
+  const opfs = load('src/storage/opfsFs.ts', { './syncStorageKeys': keys }, { navigator, DOMException });
+  const constants = { FILES_DIR: 'files', THEMES_DIR: '.themes' };
+  const utils = load('src/storage/pathUtils.ts', { '../types/type': constants });
+  const service = load('src/storage/fileTreeService.ts', {
+    './opfsFs': opfs, './pathUtils': utils, '../types/type': constants,
+  });
+  await opfs.writeTextFile('files/稿件.md', 'latest text');
+  await opfs.writeTextFile('files/归档/子夹/稿件.md', 'existing');
+  await assert.rejects(service.moveFileToFolder('稿件.md', '归档/子夹'), /未覆盖/);
+  assert.equal(await opfs.readTextFile('files/稿件.md'), 'latest text');
+  assert.equal(await opfs.readTextFile('files/归档/子夹/稿件.md'), 'existing');
+  await assert.rejects(service.moveFileToFolder('稿件.md', '不存在'), { name: 'NotFoundError' });
+  await assert.rejects(service.moveFileToFolder('稿件.md', '..'), /文件路径无效/);
+  await opfs.deleteFile('files/归档/子夹/稿件.md');
+  assert.equal(await service.moveFileToFolder('稿件.md', '归档/子夹'), '归档/子夹/稿件.md');
+  assert.equal(await opfs.readTextFile('files/稿件.md'), null);
+  assert.equal(await opfs.readTextFile('files/归档/子夹/稿件.md'), 'latest text');
+  assert.equal(await service.moveFileToFolder('归档/子夹/稿件.md', null), '稿件.md');
+  assert.equal(await opfs.readTextFile('files/归档/子夹/稿件.md'), null);
+  assert.equal(await opfs.readTextFile('files/稿件.md'), 'latest text');
+});
+
+test('a failed destination write leaves the source intact and cleans up the partial file', async () => {
+  const root = mockDirectory('origin');
+  const navigator = {
+    storage: { getDirectory: async () => root },
+    locks: { request: async (_, action) => action() },
+  };
+  const opfs = load('src/storage/opfsFs.ts', { './syncStorageKeys': syncKeys() }, { navigator, DOMException });
+  await opfs.writeTextFile('files/note.md', 'original');
+  await opfs.createDirectory('files/target');
+  const entry = await (await (await opfs.getAppRootDir()).getDirectoryHandle('files')).getDirectoryHandle('target');
+  const openFile = entry.getFileHandle;
+  entry.getFileHandle = async (name, opts) => {
+    const file = await openFile(name, opts);
+    file.createWritable = async () => ({
+      write: async () => { throw new Error('disk full'); },
+      close: async () => {}, abort: async () => {},
+    });
+    return file;
+  };
+  await assert.rejects(opfs.moveFileEntry('files/note.md', 'files/target/note.md'), /disk full/);
+  assert.equal(await opfs.readTextFile('files/note.md'), 'original');
+  assert.equal(await opfs.readTextFile('files/target/note.md'), null);
+});
+
+test('moving an open document sends pending edits to the destination and updates the active path', async () => {
+  const { component, files } = editorHarness();
+  await component('FileTree').onSelectFile('folder/a.md');
+  component('MarkdownEditor').onChange('pending edits');
+  await component('FileTree').onMutate('folder/a.md', async () => {
+    assert.equal(files.get('folder/a.md'), 'pending edits');
+    files.set('target/a.md', files.get('folder/a.md'));
+    files.delete('folder/a.md');
+    return 'target/a.md';
+  });
+  assert.equal(component('MarkdownEditor').currentFilePath, 'target/a.md');
+  assert.equal(component('MarkdownEditor').content, 'pending edits');
+  assert.equal(files.has('folder/a.md'), false);
+});

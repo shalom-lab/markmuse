@@ -143,32 +143,40 @@ async function copyEntry(source: Entry, parent: FileSystemDirectoryHandle, name:
   }
 }
 
-// Rename within one parent. Keep the complete source until the copy succeeds.
-export async function renameEntry(oldPath: string, newPath: string): Promise<void> {
+// Copy first; keep the complete source until the copy succeeds.
+async function relocateEntry(oldPath: string, newPath: string, fileOnly: boolean): Promise<void> {
   const oldParts = oldPath.split('/');
   const newParts = newPath.split('/');
   const oldName = oldParts.pop();
   const newName = newParts.pop();
-  if (!oldName || !newName || oldParts.join('/') !== newParts.join('/')) {
-    throw new Error('重命名需要同一目录下的有效文件名');
+  if (!oldName || !newName || [...oldParts, ...newParts, oldName, newName]
+    .some(part => !part || part === '.' || part === '..')) {
+    throw new Error('文件路径无效');
   }
-  if (oldName === newName) return;
+  if (oldPath === newPath) return;
 
   await navigator.locks.request(OPFS_ROOT_NAME + ':rename', async () => {
-    let parent = await getAppRootDir();
-    for (const part of oldParts) parent = await parent.getDirectoryHandle(part);
+    const root = await getAppRootDir();
+    let sourceParent = root;
+    for (const part of oldParts) sourceParent = await sourceParent.getDirectoryHandle(part);
+    let targetParent = root;
+    for (const part of newParts) targetParent = await targetParent.getDirectoryHandle(part);
     let source: Entry | undefined;
-    for await (const [name, entry] of (parent as any).entries()) {
-      if (name === newName) throw new Error(`"${newName}" 已存在`);
+    for await (const [name, entry] of (sourceParent as any).entries()) {
       if (name === oldName) source = entry;
     }
     if (!source) throw new Error(`"${oldName}" 不存在`);
 
+    if (fileOnly && source.kind !== 'file') throw new Error('目前只支持移动文件');
+    for await (const [name] of (targetParent as any).entries()) {
+      if (name === newName) throw new Error(`目标位置已有 "${newName}"，未覆盖`);
+    }
+
     try {
-      await copyEntry(source, parent, newName);
+      await copyEntry(source, targetParent, newName);
     } catch (error) {
       try {
-        await parent.removeEntry(newName, { recursive: true });
+        await targetParent.removeEntry(newName, { recursive: true });
       } catch (cleanupError) {
         if (!(cleanupError instanceof DOMException && cleanupError.name === 'NotFoundError')) {
           throw new Error(`复制失败，原件已保留。清理目标失败：${cleanupError}`);
@@ -176,8 +184,23 @@ export async function renameEntry(oldPath: string, newPath: string): Promise<voi
       }
       throw error;
     }
-    await parent.removeEntry(oldName, { recursive: source.kind === 'directory' });
+    try {
+      await sourceParent.removeEntry(oldName, { recursive: source.kind === 'directory' });
+    } catch {
+      throw new Error('已复制到目标位置，但无法移除原件，两份都已保留。');
+    }
   });
+}
+
+export async function renameEntry(oldPath: string, newPath: string): Promise<void> {
+  if (oldPath.slice(0, oldPath.lastIndexOf('/') + 1) !== newPath.slice(0, newPath.lastIndexOf('/') + 1)) {
+    throw new Error('重命名需要在同一目录下进行');
+  }
+  await relocateEntry(oldPath, newPath, false);
+}
+
+export async function moveFileEntry(oldPath: string, newPath: string): Promise<void> {
+  await relocateEntry(oldPath, newPath, true);
 }
 
 // 列出指定目录下的直接子项（不递归）
