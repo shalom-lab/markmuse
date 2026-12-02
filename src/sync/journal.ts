@@ -17,6 +17,28 @@ const BUDGET = 700_000;
 let recent: JournalEntry[] = [];
 let persisted = true;
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (event.key === key && event.newValue === null) {
+      recent = [];
+      persisted = true;
+    }
+  });
+}
+
+// Only this instance's journal is removed; sync config and OPFS are not touched.
+export function clearJournal(): boolean {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    return false;
+  }
+  recent = [];
+  persisted = true;
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(JOURNAL_EVENT));
+  return true;
+}
+
 function readStored(): JournalEntry[] {
   try {
     const data = JSON.parse(localStorage.getItem(key) || '[]');

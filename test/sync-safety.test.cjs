@@ -591,3 +591,31 @@ test('read-only comparison distinguishes both sides and leaves saved documents a
   assert.doesNotMatch(text, /dummy example body/);
   assert.equal(baselines.getFileBaseline('change.md', cfg), 'previous');
 });
+
+test('clear journal deletes all entries for only the active instance and can record again', async () => {
+  const localStorage = storage();
+  const original = journalFor(localStorage);
+  const named = journalFor(localStorage, 'mark-zh');
+  const keys = syncKeys('mark-zh');
+  localStorage.setItem(keys.syncStorageKey('settings'), 'keep settings');
+  await original.journalLocal('新建文件', 'original.md', async () => {});
+  await named.journalLocal('新建文件', 'first.md', async () => {});
+  await named.journalLocal('移动文件', 'first.md', async () => {}, 'folder/first.md');
+  assert.equal(named.clearJournal(), true);
+  assert.equal(named.readJournal().length, 0);
+  assert.equal(journalFor(localStorage, 'mark-zh').readJournal().length, 0);
+  assert.equal(original.readJournal().length, 1);
+  assert.equal(localStorage.getItem(keys.syncStorageKey('settings')), 'keep settings');
+  await named.journalLocal('新建文件', 'after.md', async () => {});
+  assert.equal(named.readJournal().length, 1);
+  assert.match(named.readJournal()[0].summary, /after\.md/);
+});
+
+test('clear journal reports when storage refuses deletion without discarding existing logs', async () => {
+  const localStorage = storage();
+  const journal = journalFor(localStorage, 'mark-zh');
+  await journal.journalLocal('新建文件', 'keep.md', async () => {});
+  localStorage.removeItem = () => { throw new Error('Storage denied'); };
+  assert.equal(journal.clearJournal(), false);
+  assert.equal(journal.readJournal().length, 1);
+});
